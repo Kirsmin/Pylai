@@ -50,10 +50,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface-subtle);
-  color: var(--text);
+  border: 0;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%);
+  background: var(--accent);
+  color: #fff;
   font-family: var(--font-family-mono);
   font-size: var(--font-size-caption);
   font-weight: 700;
@@ -98,7 +98,7 @@
   white-space: nowrap;
 }
 .nav-item:hover { background: var(--surface-hover); color: var(--text); }
-.nav-item.active { background: var(--surface-active); color: var(--text); font-weight: 650; }
+.nav-item.active { background: var(--surface-active); color: var(--text); font-weight: 650; box-shadow: inset 2px 0 0 var(--accent); }
 .nav-icon { width: 18px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; font-size: 17px; color: var(--text-tertiary); }
 .nav-item.active .nav-icon { color: var(--accent); }
 .nav-label { flex: 1; min-width: 0; }
@@ -222,12 +222,6 @@
 .user-menu-caret { font-size: 12px; color: var(--text-tertiary); }
 .user-menu-name { max-width: 140px; font-weight: 600; }
 
-.help-popover { max-width: 260px; }
-.help-title { margin: 0 0 4px; font-size: 13px; font-weight: 650; color: var(--text); }
-.help-line { margin: 0 0 8px; font-size: var(--font-size-caption); line-height: 1.6; color: var(--text-secondary); }
-.help-links { display: flex; gap: var(--space-3); margin-bottom: 8px; }
-.help-version { margin: 0; font-size: 10px; color: var(--text-tertiary); }
-
 .admin-content {
   width: 100%;
   max-width: var(--content-max-width);
@@ -266,9 +260,35 @@
   .admin-main { margin-left: 0; }
   .mobile-menu-btn { display: inline-flex; }
   .drawer-close { display: inline-flex; }
+  /* 触控目标 ≥ 44px */
+  .icon-btn { min-width: 44px; height: 44px; }
+  .nav-item { min-height: 44px; }
+  .user-menu-trigger { height: 44px; }
+  .mobile-menu-btn, .drawer-close { min-width: 44px; height: 44px; }
   .admin-header { padding: 0 var(--space-4); }
   .header-search { width: 130px; }
   .header-search:focus-within, .header-search:hover { width: 160px; }
   .user-menu-name { display: none; }
   .admin-content { padding: var(--space-4) var(--space-4) 42px; }
+}
+
+/* ── 横屏模式入口（仅移动端显示） ─────────────────────────── */
+.landscape-toggle {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 44px;
+  margin-top: auto;
+  border: 0;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-tertiary);
+  font-size: 12px;
+  cursor: pointer;
+}
+.landscape-toggle:hover { color: var(--text); }
+@media (max-width: 768px) {
+  .landscape-toggle { display: flex; }
 }

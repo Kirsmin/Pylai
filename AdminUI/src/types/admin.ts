@@ -168,12 +168,66 @@ export interface AdminAuditLogItem {
   eventType: string
   userId: string | null
   userEmail: string | null
+  clientId: string | null
   endpoint: string | null
   method: string | null
   ipAddress: string | null
+  userAgent: string | null
+  statusCode: number | null
   success: boolean
   timestamp: string
   details: string | null
+}
+
+export interface AuditEventTypeInfo {
+  value: string
+  label: string
+  group: string
+}
+
+export interface AdminOverviewSystem {
+  database: string
+  redis: string
+  smtp: string
+}
+
+export interface AdminOverviewAttention {
+  activeBans: number
+  loginFailures24h: number
+  mfaConfigured: boolean
+}
+
+export interface AdminOverviewCounts {
+  users: number
+  inviteCodes: number
+  clients: number
+}
+
+export interface AdminOverviewLoginTrendPoint {
+  date: string
+  successes: number
+  failures: number
+}
+
+export interface AdminQuickAction {
+  key: string
+  label: string
+  route: string
+}
+
+export interface AdminOverviewResponse extends ApiEnvelope {
+  system: AdminOverviewSystem
+  attention: AdminOverviewAttention
+  counts: AdminOverviewCounts
+  loginSuccesses24h: number
+  loginTrend: AdminOverviewLoginTrendPoint[]
+  recentEvents: AdminAuditLogItem[]
+  quickActions: AdminQuickAction[]
+}
+
+export interface AdminClientListResponse extends ApiEnvelope {
+  items: AdminClientItem[]
+  total: number
 }
 
 export interface MfaWebAuthnCredential {

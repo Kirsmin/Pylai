@@ -3,6 +3,7 @@ using System.Net;
 using System.Xml;
 using System.Xml.Linq;
 using OpenIddict.Abstractions;
+using OpenIddict.EntityFrameworkCore.Models;
 using static OpenIddict.Abstractions.OpenIddictConstants;
 using Pylaios.Features.Database;
 
@@ -12,7 +13,7 @@ public interface IClientService
 {
     Task<ClientResponse?> GetByIdAsync(string id, CancellationToken ct = default);
     Task<ClientResponse?> GetByClientIdAsync(string clientId, CancellationToken ct = default);
-    Task<ClientListResponse> ListAsync(int skip = 0, int take = 20, CancellationToken ct = default);
+    Task<ClientListResponse> ListAsync(int skip = 0, int take = 20, string? search = null, string? type = null, string? status = null, CancellationToken ct = default);
     Task<ClientResponse> CreateAsync(ClientCreateRequest request, CancellationToken ct = default);
     Task<ClientResponse?> UpdateAsync(string id, ClientUpdateRequest request, CancellationToken ct = default);
     Task<bool> DeleteAsync(string id, CancellationToken ct = default);
@@ -99,40 +100,57 @@ public class ClientService : IClientService
         return await MapAsync(app, meta, ct);
     }
 
-    public async Task<ClientListResponse> ListAsync(int skip = 0, int take = 20, CancellationToken ct = default)
+    public async Task<ClientListResponse> ListAsync(int skip = 0, int take = 20, string? search = null, string? type = null, string? status = null, CancellationToken ct = default)
     {
         skip = Math.Max(0, skip);
         take = Math.Clamp(take, 1, 100);
 
-        var total = await _manager.CountAsync(ct);
-        var page = new List<object>(take);
-        await foreach (var app in _manager.ListAsync(take, skip, ct))
+        // 筛选经 EF 在数据库层完成，保证分页正确；禁用状态存于 OAuthClientMetadata（左连接）。
+        var query = _context.Set<OpenIddictEntityFrameworkCoreApplication>().AsNoTracking();
+        if (!string.IsNullOrWhiteSpace(search))
         {
-            page.Add(app);
+            var term = search.Trim();
+            query = query.Where(a =>
+                (a.ClientId != null && a.ClientId.Contains(term)) ||
+                (a.DisplayName != null && a.DisplayName.Contains(term)));
+        }
+        if (!string.IsNullOrWhiteSpace(type))
+        {
+            var normalized = type.Trim().Equals("public", StringComparison.OrdinalIgnoreCase)
+                ? ClientTypes.Public
+                : ClientTypes.Confidential;
+            query = query.Where(a => a.ClientType == normalized);
+        }
+        if (!string.IsNullOrWhiteSpace(status))
+        {
+            var disabled = status.Trim().Equals("disabled", StringComparison.OrdinalIgnoreCase);
+            query = from a in query
+                    join m in _context.OAuthClientMetadata.AsNoTracking() on a.Id equals m.ApplicationId into gj
+                    from m in gj.DefaultIfEmpty()
+                    where m != null && m.IsDisabled == disabled
+                    select a;
         }
 
-        var appIds = new List<string>();
-        foreach (var app in page)
-        {
-            appIds.Add(await _manager.GetIdAsync(app, ct) ?? string.Empty);
-        }
-
-        var metas = await _context.OAuthClientMetadata
-            .Where(m => appIds.Contains(m.ApplicationId))
-            .ToDictionaryAsync(m => m.ApplicationId, ct);
+        var total = await query.CountAsync(ct);
+        var ids = await query
+            .OrderBy(a => a.ClientId)
+            .Skip(skip).Take(take)
+            .Select(a => a.Id)
+            .ToListAsync(ct);
 
         var items = new List<ClientResponse>();
-        foreach (var app in page)
+        foreach (var id in ids)
         {
-            var id = await _manager.GetIdAsync(app, ct) ?? string.Empty;
-            metas.TryGetValue(id, out var meta);
+            var app = await _manager.FindByIdAsync(id, ct);
+            if (app is null) continue;
+            var meta = await _context.OAuthClientMetadata.FindAsync([id], ct);
             items.Add(await MapAsync(app, meta, ct));
         }
 
         return new ClientListResponse
         {
-            Items = items.OrderBy(i => i.ClientId, StringComparer.Ordinal).ToList(),
-            Total = total > int.MaxValue ? int.MaxValue : (int)total
+            Items = items,
+            Total = total
         };
     }
 

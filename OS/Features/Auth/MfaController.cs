@@ -142,6 +142,7 @@ public sealed class MfaController : ControllerBase
             Success = true,
             Required = required,
             TotpEnabled = settings?.TotpEnabled == true && !string.IsNullOrWhiteSpace(settings.EncryptedTotpSecret),
+            TotpLastUsedAt = settings?.LastVerifiedAt,
             WebAuthnCount = webauthnCount,
             StepUpSatisfied = credentialKey is not null && await _mfa.HasCredentialStepUpVerifiedAsync(credentialKey)
         });

@@ -7,43 +7,44 @@ import { useThemeStore } from '@/stores/theme'
 import { API_BASE } from '@/utils/http'
 import LoginView from '@/views/LoginView.vue'
 import AdminLayout from '@/components/AdminLayout.vue'
+import LoadingBars from '@/components/LoadingBars.vue'
 
 const authStore = useAuthStore()
 const themeStore = useThemeStore()
 
 const themeOverrides = computed<GlobalThemeOverrides>(() => {
   const dark = themeStore.isDark
-  const primary = dark ? '#43a56f' : '#19734a'
-  const primaryHover = dark ? '#55b27f' : '#125f3d'
-  const primaryPressed = dark ? '#378c5f' : '#0d5033'
+  const primary = dark ? '#2fd3a4' : '#0a7f5b'
+  const primaryHover = dark ? '#4adfb6' : '#0c6f50'
+  const primaryPressed = dark ? '#26bd92' : '#085f43'
 
   return {
     common: {
       fontFamily: 'var(--font-family)',
       fontFamilyMono: 'var(--font-family-mono)',
-      borderRadius: '5px',
-      borderRadiusSmall: '4px',
+      borderRadius: '2px',
+      borderRadiusSmall: '2px',
       primaryColor: primary,
       primaryColorHover: primaryHover,
       primaryColorPressed: primaryPressed,
       primaryColorSuppl: primary,
-      successColor: dark ? '#43a56f' : '#19734a',
+      successColor: dark ? '#2fd3a4' : '#0a7f5b',
       errorColor: dark ? '#e47171' : '#b83f43',
       warningColor: dark ? '#d9a74d' : '#99620e',
       infoColor: dark ? '#729cda' : '#3d69a3',
     },
-    Card: { borderRadius: '6px' },
-    Modal: { borderRadius: '6px' },
-    Dialog: { borderRadius: '6px' },
+    Card: { borderRadius: '2px' },
+    Modal: { borderRadius: '2px' },
+    Dialog: { borderRadius: '2px' },
     Button: {
-      borderRadiusMedium: '5px',
-      borderRadiusSmall: '4px',
-      borderRadiusTiny: '4px',
+      borderRadiusMedium: '2px',
+      borderRadiusSmall: '2px',
+      borderRadiusTiny: '2px',
       fontWeight: '500',
     },
-    Input: { borderRadius: '5px' },
-    Select: { borderRadius: '5px' },
-    Tag: { borderRadius: '4px' },
+    Input: { borderRadius: '2px' },
+    Select: { borderRadius: '2px' },
+    Tag: { borderRadius: '2px' },
   }
 })
 </script>
@@ -54,7 +55,7 @@ const themeOverrides = computed<GlobalThemeOverrides>(() => {
       <NDialogProvider>
         <template v-if="!authStore.initialized">
           <div class="boot-loading">
-            <NSpin size="medium" />
+            <LoadingBars compact />
           </div>
         </template>
         <template v-else-if="!authStore.isAuthenticated">

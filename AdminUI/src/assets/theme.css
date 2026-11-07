@@ -198,7 +198,8 @@ textarea.admin-input { min-height: 68px; resize: vertical; }
   text-align: left;
   font-size: 11px;
   font-weight: 650;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
   color: var(--text-tertiary);
   border-bottom: 1px solid var(--border);
   white-space: nowrap;
@@ -335,4 +336,25 @@ textarea.admin-input { min-height: 68px; resize: vertical; }
   .admin-detail-grid { grid-template-columns: 1fr; }
   .admin-panel-header { flex-direction: column; }
   .admin-pagination { justify-content: center; }
+  /* 触控目标 ≥ 44px */
+  .pg-btn { min-width: 44px; height: 44px; }
+  .segmented button { min-height: 44px; }
+  .admin-filter-actions .n-button { min-height: 44px; }
+
+  /* 横屏模式：恢复桌面布局（侧栏常驻、表格平铺、筛选展开） */
+  html.landscape-mode { --sidebar-width: 232px; }
+  html.landscape-mode .admin-sidebar { transform: none !important; box-shadow: none !important; }
+  html.landscape-mode .admin-main { margin-left: var(--sidebar-width); }
+  html.landscape-mode .mobile-menu-btn,
+  html.landscape-mode .drawer-close { display: none !important; }
+  html.landscape-mode .mobile-overlay { display: none !important; }
+  html.landscape-mode .admin-content { padding: var(--space-6) var(--content-padding) 52px; }
+  html.landscape-mode .admin-table { display: table !important; }
+  html.landscape-mode .audit-card-list,
+  html.landscape-mode .client-card-list,
+  html.landscape-mode .user-card-list,
+  html.landscape-mode .invite-card-list { display: none !important; }
+  html.landscape-mode .filter-toggle { display: none !important; }
+  html.landscape-mode .filter-body { display: contents !important; }
+  html.landscape-mode .filter-panel.open .filter-body { padding-top: 0; border-top: 0; }
 }

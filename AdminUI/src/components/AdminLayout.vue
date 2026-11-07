@@ -4,8 +4,8 @@ import { useRoute, useRouter } from 'vue-router'
 import type { Component } from 'vue'
 import { useMessage } from 'naive-ui'
 import {
-  Apps, CaretDown, ChevronLeft, ChevronRight, FileSearch, Gauge,
-  Logout, Menu2, MoonStars, QuestionMark, Search, ShieldCheck,
+  Apps, CaretDown, ChevronLeft, ChevronRight, DeviceMobile, DeviceMobileRotated,
+  FileSearch, Gauge, Logout, Menu2, MoonStars, Search, ShieldCheck,
   ShieldLock, Sun, Ticket, Users, X
 } from '@vicons/tabler'
 import { useAuthStore } from '@/stores/auth'
@@ -40,7 +40,7 @@ const navGroups = computed(() => [
     label: '身份与接入',
     items: identityCapabilities.value.map((item) => ({
       key: item.key,
-      name: item.key === 'clients' ? 'OAuth2 客户端' : item.name,
+      name: item.key === 'clients' ? 'OAuth 应用' : item.name,
       route: item.route
     }))
   },
@@ -128,6 +128,18 @@ async function onUserMenuSelect(key: string) {
 
 const appVersion = __APP_VERSION__
 
+/* ── 横屏模式：移动端按桌面布局渲染（侧栏常驻、表格平铺） ─────────── */
+const LANDSCAPE_STORAGE_KEY = 'admin.landscapeMode'
+const landscape = ref(localStorage.getItem(LANDSCAPE_STORAGE_KEY) === '1')
+function applyLandscape() {
+  document.documentElement.classList.toggle('landscape-mode', landscape.value)
+}
+function toggleLandscape() {
+  landscape.value = !landscape.value
+  localStorage.setItem(LANDSCAPE_STORAGE_KEY, landscape.value ? '1' : '0')
+  applyLandscape()
+}
+
 /* ── 移动端 Drawer（真正的对话框语义 + 焦点圈定） ─────────────── */
 const MOBILE_MEDIA = '(max-width: 768px)'
 const isMobile = ref(window.matchMedia(MOBILE_MEDIA).matches)
@@ -199,11 +211,13 @@ function onAsideKeydown(event: KeyboardEvent) {
 onMounted(() => {
   mediaQuery = window.matchMedia(MOBILE_MEDIA)
   mediaQuery.addEventListener('change', onMediaChange)
+  applyLandscape()
 })
 onBeforeUnmount(() => {
   mediaQuery?.removeEventListener('change', onMediaChange)
   document.documentElement.style.overflow = ''
   document.body.style.paddingRight = ''
+  document.documentElement.classList.remove('landscape-mode')
 })
 </script>
 
@@ -223,7 +237,6 @@ onBeforeUnmount(() => {
           <span class="brand-mark">P</span>
           <span class="brand-copy">
             <span class="brand-name">Pylai Admin</span>
-            <span class="brand-subtitle">ADMIN CONSOLE</span>
           </span>
         </button>
         <button v-if="isMobile" type="button" class="icon-btn drawer-close" aria-label="关闭导航" @click="closeDrawer">
@@ -313,23 +326,6 @@ onBeforeUnmount(() => {
             </template>
           </NAutoComplete>
 
-          <NPopover placement="bottom-end" trigger="click">
-            <template #trigger>
-              <button class="icon-btn" type="button" title="帮助" aria-label="帮助">
-                <NIcon :component="QuestionMark" />
-              </button>
-            </template>
-            <div class="help-popover">
-              <p class="help-title">需要帮助？</p>
-              <p class="help-line">查看安装与运维文档，或到项目仓库提交 Issue。</p>
-              <div class="help-links">
-                <a href="https://github.com/Kirsmin/Pylai/blob/main/Docs/Installation.md" target="_blank" rel="noopener">安装文档</a>
-                <a href="https://github.com/Kirsmin/Pylai" target="_blank" rel="noopener">项目仓库</a>
-              </div>
-              <p class="help-version mono">Pylai Admin v{{ appVersion }}</p>
-            </div>
-          </NPopover>
-
           <NDropdown :options="userMenuOptions" placement="bottom-end" @select="onUserMenuSelect">
             <button class="user-menu-trigger" type="button" aria-label="用户菜单">
               <span class="user-avatar">{{ avatarLetter }}</span>
@@ -342,6 +338,15 @@ onBeforeUnmount(() => {
       <main class="admin-content">
         <slot />
       </main>
+      <button
+        class="landscape-toggle"
+        type="button"
+        :aria-pressed="landscape"
+        @click="toggleLandscape"
+      >
+        <NIcon :component="landscape ? DeviceMobileRotated : DeviceMobile" />
+        <span>{{ landscape ? '退出横屏模式' : '横屏模式' }}</span>
+      </button>
     </div>
 
     <div v-if="drawerOpen && isMobile" class="mobile-overlay" @click="closeDrawer" />

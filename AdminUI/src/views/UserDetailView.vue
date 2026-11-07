@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { useMessage } from 'naive-ui'
+import { useDialog, useMessage } from 'naive-ui'
 import { ArrowLeft } from '@vicons/tabler'
 import { useAuthStore } from '@/stores/auth'
 import { ApiError } from '@/utils/http'
@@ -22,6 +22,7 @@ import type {
 
 const authStore = useAuthStore()
 const message = useMessage()
+const dialog = useDialog()
 const route = useRoute()
 const router = useRouter()
 
@@ -88,7 +89,7 @@ const TAB_KEYS: TabKey[] = ['overview', 'sessions', 'token', 'activity']
 const TABS: Array<{ key: TabKey; label: string }> = [
   { key: 'overview', label: '概览' },
   { key: 'sessions', label: '会话' },
-  { key: 'token', label: 'UserToken' },
+  { key: 'token', label: '登录令牌' },
   { key: 'activity', label: '活动记录' }
 ]
 const tab = ref<TabKey>(TAB_KEYS.includes(route.query.tab as TabKey) ? route.query.tab as TabKey : 'overview')
@@ -210,6 +211,17 @@ async function saveEdit() {
   }
 }
 
+function confirmRevokeAllSessions() {
+  if (!detail.value) return
+  dialog.warning({
+    title: '吊销全部会话',
+    content: `确定吊销 ${detail.value.name} 的全部登录会话吗？该用户所有设备将立即退出登录，需重新认证。`,
+    positiveText: '全部吊销',
+    negativeText: '取消',
+    onPositiveClick: () => revokeAllSessions()
+  })
+}
+
 async function revokeAllSessions() {
   if (!detail.value) return
   try {
@@ -221,13 +233,24 @@ async function revokeAllSessions() {
     message.error(err instanceof Error ? err.message : '吊销失败')
   }
 }
+function confirmRevokeToken() {
+  if (!detail.value) return
+  dialog.warning({
+    title: '吊销登录令牌',
+    content: `确定吊销 ${detail.value.name} 的登录令牌吗？该用户的个人访问令牌将立即失效，使用它的集成会收到 401。`,
+    positiveText: '吊销',
+    negativeText: '取消',
+    onPositiveClick: () => revokeToken()
+  })
+}
+
 async function revokeToken() {
   if (!detail.value) return
   try {
     const data = await authStore.request<{ revoked?: boolean }>(
       `/api/admin/users/${encodeURIComponent(detail.value.uid)}/token`, { method: 'DELETE' }
     )
-    message.success(data?.revoked === false ? '该用户没有 UserToken' : 'UserToken 已吊销')
+    message.success(data?.revoked === false ? '该用户没有登录令牌' : '登录令牌已吊销')
     if (visited.value.has('token')) await loadToken(0)
     await load()
   } catch (err) {
@@ -239,14 +262,14 @@ function moreOptions() {
   const opts: Array<{ label: string; key: string }> = []
   if (endpointAllowed('PATCH', '/api/admin/users/{uid}')) opts.push({ label: '编辑资料', key: 'edit' })
   if (endpointAllowed('POST', '/api/admin/users/{uid}/revoke-sessions')) opts.push({ label: '吊销全部会话', key: 'revoke-sessions' })
-  if (endpointAllowed('DELETE', '/api/admin/users/{uid}/token')) opts.push({ label: '吊销 UserToken', key: 'revoke-token' })
+  if (endpointAllowed('DELETE', '/api/admin/users/{uid}/token')) opts.push({ label: '吊销登录令牌', key: 'revoke-token' })
   return opts
 }
 function handleMore(key: string | number) {
   const a = String(key)
   if (a === 'edit') openEdit()
-  else if (a === 'revoke-sessions') void revokeAllSessions()
-  else if (a === 'revoke-token') void revokeToken()
+  else if (a === 'revoke-sessions') confirmRevokeAllSessions()
+  else if (a === 'revoke-token') confirmRevokeToken()
 }
 
 // ============ 重置密码（主操作；按动态策略本地预检） ============
@@ -393,7 +416,7 @@ async function loadActivity(p = actPage.value) {
 
 <template>
   <section class="admin-page">
-    <StateBlock v-if="state === 'loading'" state="loading" variant="skeleton" loading-text="正在加载用户详情…" />
+    <StateBlock v-if="state === 'loading'" state="loading" loading-text="正在加载用户详情…" />
     <StateBlock
       v-else-if="state === 'forbidden'"
       state="forbidden"
@@ -556,7 +579,7 @@ async function loadActivity(p = actPage.value) {
 
       <!-- 会话 -->
       <div v-else-if="tab === 'sessions'" class="tab-body">
-        <StateBlock v-if="sessionsState === 'loading'" state="loading" variant="skeleton" loading-text="正在加载会话…" />
+        <StateBlock v-if="sessionsState === 'loading'" state="loading" loading-text="正在加载会话…" />
         <StateBlock
           v-else-if="sessionsState === 'error'"
           state="error" error-text="会话加载失败" :description="sessionsError" retryable
@@ -569,7 +592,7 @@ async function loadActivity(p = actPage.value) {
               <div class="session-copy">
                 <strong :class="{ muted: !s.active }">#{{ s.id }} {{ s.active ? '活跃' : '已吊销' }}</strong>
                 <span class="mono small muted"><DateTimeText :value="s.createdAt" /> → <DateTimeText :value="s.expiresAt" /></span>
-                <span class="small muted">{{ s.ipAddress || '未知 IP' }} · {{ s.userAgent || '未知 UA' }}</span>
+                <span class="small muted">{{ s.ipAddress || '未知 IP' }} · {{ s.userAgent || '未知设备' }}</span>
               </div>
               <NPopconfirm v-if="s.active && endpointAllowed('DELETE', '/api/admin/users/{uid}/sessions/{sessionId}')" @positive-click="revokeSession(s.id)">
                 <template #trigger>
@@ -580,7 +603,7 @@ async function loadActivity(p = actPage.value) {
             </div>
           </div>
           <div v-if="sessions.length" class="tab-footer">
-            <NButton v-if="endpointAllowed('POST', '/api/admin/users/{uid}/revoke-sessions')" quaternary type="error" @click="revokeAllSessions">
+            <NButton v-if="endpointAllowed('POST', '/api/admin/users/{uid}/revoke-sessions')" quaternary type="error" @click="confirmRevokeAllSessions">
               吊销全部会话
             </NButton>
           </div>
@@ -589,16 +612,16 @@ async function loadActivity(p = actPage.value) {
 
       <!-- UserToken -->
       <div v-else-if="tab === 'token'" class="tab-body">
-        <StateBlock v-if="tokenState === 'loading'" state="loading" variant="skeleton" loading-text="正在加载 UserToken…" />
+        <StateBlock v-if="tokenState === 'loading'" state="loading" loading-text="正在加载登录令牌…" />
         <StateBlock
           v-else-if="tokenState === 'error'"
-          state="error" error-text="UserToken 加载失败" :description="tokenError" retryable
+          state="error" error-text="登录令牌加载失败" :description="tokenError" retryable
           @retry="loadToken(0, true)"
         />
-        <StateBlock v-else-if="!tokenInfo" state="empty" empty-text="该用户尚未创建 UserToken" />
+        <StateBlock v-else-if="!tokenInfo" state="empty" empty-text="该用户尚未创建登录令牌" />
         <template v-else>
           <dl class="admin-detail-grid">
-            <div><dt>Token</dt><dd class="mono">{{ tokenInfo.tokenPrefix || '—' }}</dd></div>
+            <div><dt>令牌前缀</dt><dd class="mono">{{ tokenInfo.tokenPrefix || '—' }}</dd></div>
             <div><dt>创建</dt><dd><DateTimeText :value="tokenInfo.createdAt" /></dd></div>
             <div><dt>刷新</dt><dd><DateTimeText :value="tokenInfo.refreshedAt" /></dd></div>
             <div><dt>过期</dt><dd><DateTimeText :value="tokenInfo.expiresAt" empty="永不过期" /></dd></div>
@@ -623,8 +646,8 @@ async function loadActivity(p = actPage.value) {
             @update:page="(p: number) => loadToken((p - 1) * tokenPageSize, true)"
           />
           <div class="tab-footer">
-            <NButton v-if="endpointAllowed('DELETE', '/api/admin/users/{uid}/token')" quaternary type="error" @click="revokeToken">
-              吊销 UserToken
+            <NButton v-if="endpointAllowed('DELETE', '/api/admin/users/{uid}/token')" quaternary type="error" @click="confirmRevokeToken">
+              吊销登录令牌
             </NButton>
           </div>
         </template>
@@ -632,7 +655,7 @@ async function loadActivity(p = actPage.value) {
 
       <!-- 活动记录 -->
       <div v-else class="tab-body">
-        <StateBlock v-if="actState === 'loading'" state="loading" variant="skeleton" loading-text="正在加载活动记录…" />
+        <StateBlock v-if="actState === 'loading'" state="loading" loading-text="正在加载活动记录…" />
         <StateBlock
           v-else-if="actState === 'forbidden'"
           state="forbidden"
@@ -674,7 +697,7 @@ async function loadActivity(p = actPage.value) {
         </label>
         <label class="admin-field">
           <span class="admin-field-label">邮箱</span>
-          <NInput v-model:value="editForm.email" placeholder="user@example.com" />
+          <NInput v-model:value="editForm.email" placeholder="name@example.com" />
         </label>
         <div class="modal-actions">
           <NButton quaternary @click="editVisible = false">取消</NButton>
@@ -725,7 +748,7 @@ async function loadActivity(p = actPage.value) {
         <div class="delete-hard-warning">
           <p><strong>此操作不可恢复。</strong></p>
           <p>
-            账号 <strong>{{ detail?.name }}</strong>（{{ detail?.email || '无邮箱' }}）的全部数据——会话、UserToken、MFA 设置、
+            账号 <strong>{{ detail?.name }}</strong>（{{ detail?.email || '无邮箱' }}）的全部数据——会话、登录令牌、MFA 设置、
             外部登录绑定与 OAuth 授权——将被物理删除，其用户名与邮箱会立即释放，可被其他人注册。
           </p>
           <p class="muted small">确认后还需要完成 MFA（TOTP / Passkey）验证。</p>

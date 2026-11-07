@@ -38,6 +38,7 @@ export const useAuthStore = defineStore('admin-auth', () => {
   const mfaRequired = ref(false)
   const mfaStatus = ref<MfaStatus>('unknown')
   const mfaTotpEnabled = ref(false)
+  const mfaTotpLastUsedAt = ref<string | null>(null)
   const mfaWebAuthnCount = ref(0)
   const mfaStepUpSatisfied = ref(false)
   const mfaWebAuthnCredentials = ref<MfaWebAuthnCredential[]>([])
@@ -249,6 +250,7 @@ export const useAuthStore = defineStore('admin-auth', () => {
         success: boolean
         required: boolean
         totpEnabled: boolean
+        totpLastUsedAt?: string | null
         webAuthnCount: number
         stepUpSatisfied: boolean
       }>(await rawFetch('/api/auth/mfa/status'))
@@ -258,6 +260,7 @@ export const useAuthStore = defineStore('admin-auth', () => {
       }
       mfaRequired.value = data.required
       mfaTotpEnabled.value = data.totpEnabled
+      mfaTotpLastUsedAt.value = data.totpLastUsedAt ?? null
       mfaWebAuthnCount.value = data.webAuthnCount
       mfaStepUpSatisfied.value = data.stepUpSatisfied
       mfaStatus.value = data.totpEnabled || data.webAuthnCount > 0 ? 'configured' : 'unconfigured'
@@ -377,6 +380,7 @@ export const useAuthStore = defineStore('admin-auth', () => {
     mfaRequired,
     mfaStatus,
     mfaTotpEnabled,
+    mfaTotpLastUsedAt,
     mfaWebAuthnCount,
     mfaStepUpSatisfied,
     mfaWebAuthnCredentials,

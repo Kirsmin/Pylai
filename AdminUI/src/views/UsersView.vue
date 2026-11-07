@@ -11,6 +11,7 @@ import AppBadge from '@/components/AppBadge.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import DateTimeText from '@/components/DateTimeText.vue'
 import StateBlock from '@/components/StateBlock.vue'
+import FilterPanel from '@/components/FilterPanel.vue'
 import type { AdminUserListItem, AdminUserListResponse } from '@/types/admin'
 
 const authStore = useAuthStore()
@@ -27,16 +28,21 @@ const refreshing = ref(false)
 
 const { filters, page, apply } = useUrlFilters(['q', 'group', 'status'], load)
 
+/* 已启用筛选数量：移动端筛选面板自动展开并显示徽标 */
+const activeFilterCount = computed(() =>
+  ['q', 'group', 'status'].filter((key) => !!filters.value[key]).length
+)
+
 const cap = computed(() => authStore.capability('users'))
 const targetGroups = computed(() => cap.value?.targetGroups ?? [])
 const canEditStatus = computed(() => cap.value?.canEditStatus ?? false)
 
 const groupOptions = computed(() => targetGroups.value.map(g => ({ label: g, value: g })))
 const statusOptions = [
-  { label: '正常 · Active', value: 'Active' },
-  { label: '封禁 · Banned', value: 'Banned' },
-  { label: '锁定 · Locked', value: 'Locked' },
-  { label: '已删除 · Deleted', value: 'Deleted' }
+  { label: '正常', value: 'Active' },
+  { label: '封禁', value: 'Banned' },
+  { label: '锁定', value: 'Locked' },
+  { label: '已删除', value: 'Deleted' }
 ]
 
 function groupTone(g: string) {
@@ -116,7 +122,7 @@ void load()
       </template>
     </PageHeader>
 
-    <div class="admin-filter-panel">
+    <FilterPanel :active-count="activeFilterCount">
       <div class="user-filter-grid">
         <div class="admin-filter-field user-search-filter">
           <label>用户</label>
@@ -147,7 +153,7 @@ void load()
         <NButton quaternary @click="resetFilters">清空筛选</NButton>
         <NButton type="primary" @click="search">查询</NButton>
       </div>
-    </div>
+    </FilterPanel>
 
     <div v-if="state === 'ready'" class="admin-context-strip">
       <span>当前条件下共 <strong>{{ total }}</strong> 个用户</span>
@@ -155,7 +161,7 @@ void load()
     </div>
 
     <div class="admin-table-wrap">
-      <StateBlock v-if="state === 'loading'" state="loading" variant="skeleton" loading-text="正在加载用户列表…" />
+      <StateBlock v-if="state === 'loading'" state="loading" loading-text="正在加载用户列表…" />
       <StateBlock
         v-else-if="state === 'forbidden'"
         state="forbidden"
@@ -214,6 +220,27 @@ void load()
             </tr>
           </tbody>
         </table>
+        <div class="user-card-list">
+          <button
+            v-for="u in users"
+            :key="u.uid"
+            type="button"
+            class="user-card"
+            @click="openUser(u.uid)"
+          >
+            <div class="user-card-head">
+              <strong class="truncate">{{ u.displayName || u.name }}</strong>
+              <StatusBadge :status="u.status" />
+            </div>
+            <span class="mono small muted">{{ u.name }}</span>
+            <span class="small muted">{{ u.email || '—' }}</span>
+            <div class="user-card-meta">
+              <AppBadge :tone="groupTone(u.group)">{{ u.group }}</AppBadge>
+              <span class="small muted">最近登录 <DateTimeText :value="u.lastLoginAt" empty="从未登录" /></span>
+            </div>
+          </button>
+        </div>
+
         <AppPagination :page="page" :page-size="pageSize" :total="total" unit="人" @update:page="(p: number) => apply({}, p)" />
       </template>
     </div>
@@ -227,6 +254,26 @@ void load()
 .user-row:hover .cell-primary { color: var(--accent); }
 .user-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .list-error-banner { margin-bottom: 10px; }
+.user-card-list { display: none; }
 @media (max-width: 780px) { .user-filter-grid { grid-template-columns: 1fr 1fr; } .user-search-filter { grid-column: 1 / -1; } }
 @media (max-width: 520px) { .user-filter-grid { grid-template-columns: 1fr; } .user-search-filter { grid-column: auto; } }
+@media (max-width: 768px) {
+  .user-table { display: none; }
+  .user-card-list { display: flex; flex-direction: column; gap: 8px; padding: 12px; }
+  .user-card {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+    min-height: 44px;
+  }
+  .user-card:active { border-color: var(--accent); }
+  .user-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .user-card-meta { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 2px; }
+}
 </style>

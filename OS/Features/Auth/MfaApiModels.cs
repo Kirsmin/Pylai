@@ -37,6 +37,7 @@ public sealed class MfaStatusResponse : ApiResponse
 {
     public bool Required { get; set; }
     public bool TotpEnabled { get; set; }
+    public DateTimeOffset? TotpLastUsedAt { get; set; }
     public int WebAuthnCount { get; set; }
     public bool StepUpSatisfied { get; set; }
 }

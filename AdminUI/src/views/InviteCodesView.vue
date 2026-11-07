@@ -10,6 +10,8 @@ import AppBadge from '@/components/AppBadge.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import DateTimeText from '@/components/DateTimeText.vue'
 import StateBlock from '@/components/StateBlock.vue'
+import LoadingBars from '@/components/LoadingBars.vue'
+import FilterPanel from '@/components/FilterPanel.vue'
 import type { AdminInviteCode, AdminInviteCodeCreateResponse, AdminInviteCodeListResponse } from '@/types/admin'
 
 const authStore = useAuthStore()
@@ -24,6 +26,11 @@ const errorText = ref('')
 const refreshing = ref(false)
 
 const { filters, page, apply } = useUrlFilters(['q', 'group', 'status'], load)
+
+/* 已启用筛选数量：移动端筛选面板自动展开并显示徽标 */
+const activeFilterCount = computed(() =>
+  ['q', 'group', 'status'].filter((key) => !!filters.value[key]).length
+)
 
 const cap = computed(() => authStore.capability('inviteCodes'))
 
@@ -267,7 +274,7 @@ void load()
       </div>
     </div>
 
-    <div class="admin-filter-panel">
+    <FilterPanel :active-count="activeFilterCount">
       <div class="invite-filter-grid">
         <div class="admin-filter-field">
           <label>搜索</label>
@@ -298,7 +305,7 @@ void load()
         <NButton quaternary @click="resetFilters">清空筛选</NButton>
         <NButton type="primary" @click="search">查询</NButton>
       </div>
-    </div>
+    </FilterPanel>
 
     <div v-if="state === 'ready'" class="admin-context-strip">
       <span>当前条件下共 <strong>{{ total }}</strong> 个邀请码</span>
@@ -306,7 +313,7 @@ void load()
     </div>
 
     <div class="admin-table-wrap">
-      <StateBlock v-if="state === 'loading'" state="loading" variant="skeleton" loading-text="正在加载邀请码…" />
+      <StateBlock v-if="state === 'loading'" state="loading" loading-text="正在加载邀请码…" />
       <StateBlock
         v-else-if="state === 'forbidden'"
         state="forbidden"
@@ -332,7 +339,7 @@ void load()
           刷新失败：{{ errorText }}（已保留旧数据）
           <NButton size="tiny" quaternary @click="reload">重试</NButton>
         </NAlert>
-        <table class="admin-table">
+        <table class="admin-table invite-table">
           <thead>
             <tr><th>邀请码</th><th>用户组</th><th>状态 / 有效期</th><th>已核销 / 上限</th><th style="text-align:right">操作</th></tr>
           </thead>
@@ -370,6 +377,31 @@ void load()
             </tr>
           </tbody>
         </table>
+        <div class="invite-card-list">
+          <div v-for="c in codes" :key="c.id" class="invite-card">
+            <div class="invite-card-head">
+              <strong class="mono">{{ c.prefix }}...</strong>
+              <StatusBadge :status="effectiveStatus(c)" />
+            </div>
+            <div class="invite-card-meta">
+              <AppBadge :tone="groupTone(c.group)">{{ c.group }}</AppBadge>
+              <span class="small muted">已核销 {{ c.usedCount }} / {{ c.maxRedemptions }}</span>
+            </div>
+            <span class="small muted">到期 <DateTimeText :value="c.expiresAt" /></span>
+            <div class="invite-card-actions">
+              <NButton v-if="endpointAllowed('GET','/api/admin/invite-codes/{id}')" size="small" quaternary @click="openDetail(c.id)">详情</NButton>
+              <NButton v-if="endpointAllowed('PATCH','/api/admin/invite-codes/{id}')" size="small" quaternary @click="openEdit(c)">编辑</NButton>
+              <NPopconfirm
+                v-if="endpointAllowed('PATCH','/api/admin/invite-codes/{id}') && effectiveStatus(c) !== 'revoked'"
+                @positive-click="revoke(c.id)"
+              >
+                <template #trigger><NButton size="small" quaternary type="error">撤销</NButton></template>
+                <span style="white-space:nowrap">撤销 {{ c.prefix }}...？撤销需 MFA 验证。</span>
+              </NPopconfirm>
+            </div>
+          </div>
+        </div>
+
         <AppPagination :page="page" :page-size="pageSize" :total="total" unit="个" @update:page="(p: number) => apply({}, p)" />
       </template>
     </div>
@@ -477,7 +509,7 @@ void load()
 
     <!-- 详情 -->
     <NModal v-model:show="detailVisible" preset="card" style="width:min(92%,600px)" title="邀请码详情">
-      <div v-if="detailLoading" class="admin-empty"><NSpin /></div>
+      <LoadingBars v-if="detailLoading" compact label="正在加载详情…" />
       <template v-else-if="detail">
         <dl class="admin-detail-grid">
           <div><dt>邀请码</dt><dd class="mono">{{ detail.prefix }}...</dd></div>
@@ -534,6 +566,22 @@ void load()
 .usage-title { margin: 16px 0 10px; font-size: 13px; color: var(--text-secondary); font-weight: 600; }
 .redeem-list { display: flex; flex-direction: column; gap: 8px; }
 .redeem-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.invite-card-list { display: none; }
 @media (max-width: 780px) { .invite-filter-grid { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 768px) {
+  .invite-card-list { display: flex; flex-direction: column; gap: 8px; padding: 12px; }
+  .invite-table { display: none; }
+  .invite-card {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .invite-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .invite-card-meta { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .invite-card-actions { display: flex; align-items: center; gap: 4px; margin-top: 2px; }
+}
 @media (max-width: 520px) { .invite-filter-grid { grid-template-columns: 1fr; } .registration-policy { align-items: flex-start; flex-direction: column; } .policy-control { width: 100%; justify-content: space-between; } }
 </style>

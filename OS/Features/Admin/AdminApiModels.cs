@@ -209,9 +209,12 @@ public class AdminAuditLogItem
     public string EventType { get; set; } = string.Empty;
     public string? UserId { get; set; }
     public string? UserEmail { get; set; }
+    public string? ClientId { get; set; }
     public string? Endpoint { get; set; }
     public string? Method { get; set; }
     public string? IpAddress { get; set; }
+    public string? UserAgent { get; set; }
+    public int? StatusCode { get; set; }
     public bool Success { get; set; }
     public string Timestamp { get; set; } = string.Empty;
     public string? Details { get; set; }
@@ -274,4 +277,52 @@ public class AdminPasswordPolicyInfo
 public class SetRequireInviteCodeRequest
 {
     public bool RequireInviteCode { get; set; }
+}
+
+public class AdminOverviewSystem
+{
+    public string Database { get; set; } = string.Empty;
+    public string Redis { get; set; } = string.Empty;
+    public string Smtp { get; set; } = string.Empty;
+}
+
+public class AdminOverviewAttention
+{
+    public int ActiveBans { get; set; }
+    public int LoginFailures24h { get; set; }
+    public bool MfaConfigured { get; set; }
+}
+
+public class AdminOverviewCounts
+{
+    public int Users { get; set; }
+    public int InviteCodes { get; set; }
+    public int Clients { get; set; }
+}
+
+public class AdminOverviewLoginTrendPoint
+{
+    /// <summary>UTC 日期（yyyy-MM-dd）。</summary>
+    public string Date { get; set; } = string.Empty;
+    public int Successes { get; set; }
+    public int Failures { get; set; }
+}
+
+public class AdminQuickAction
+{
+    public string Key { get; set; } = string.Empty;
+    public string Label { get; set; } = string.Empty;
+    public string Route { get; set; } = string.Empty;
+}
+
+public class AdminOverviewResponse : ApiResponse
+{
+    public AdminOverviewSystem System { get; set; } = new();
+    public AdminOverviewAttention Attention { get; set; } = new();
+    public AdminOverviewCounts Counts { get; set; } = new();
+    public int LoginSuccesses24h { get; set; }
+    /// <summary>最近 7 天（含当天）每日登录成功 / 失败次数。</summary>
+    public List<AdminOverviewLoginTrendPoint> LoginTrend { get; set; } = [];
+    public List<AdminAuditLogItem> RecentEvents { get; set; } = [];
+    public List<AdminQuickAction> QuickActions { get; set; } = [];
 }

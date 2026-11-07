@@ -382,13 +382,13 @@ public class AdminController : ControllerBase
 
         var results = new List<object>();
         if (type is null or "login")
-            results.Add(new { type = "login", status = await _loginRateLimit.RevokeByIpAsync(ip) ? "unbanned" : "not-banned" });
+            results.Add(new { type = "login", status = await TryUnbanAsync(() => _loginRateLimit.RevokeByIpAsync(ip)) });
         if (type is null or "invite")
-            results.Add(new { type = "invite", status = await _inviteCodeService.RevokeByIpAsync(ip) ? "unbanned" : "not-banned" });
+            results.Add(new { type = "invite", status = await TryUnbanAsync(() => _inviteCodeService.RevokeByIpAsync(ip)) });
         if (type is null or "email")
-            results.Add(new { type = "email", status = await _emailBlock.RevokeByIpAsync(ip) ? "unbanned" : "not-banned" });
+            results.Add(new { type = "email", status = await TryUnbanAsync(() => _emailBlock.RevokeByIpAsync(ip)) });
         if (type is null or "admin")
-            results.Add(new { type = "admin", status = await _adminRateLimit.RevokeByIpAsync(ip) ? "unbanned" : "not-banned" });
+            results.Add(new { type = "admin", status = await TryUnbanAsync(() => _adminRateLimit.RevokeByIpAsync(ip)) });
 
         await this.AuditAsync(_auditService, _ipResolver, AuthConstants.EventTypes.AdminIpUnbanned,
             null, null, true, $"Admin API unban IP {ip}");
@@ -397,6 +397,10 @@ public class AdminController : ControllerBase
     }
 
     // ============ 审计日志 ============
+
+    [HttpGet("audit-logs/event-types")]
+    public IActionResult AuditEventTypes()
+        => Ok(new { success = true, eventTypes = AuditEventCatalog.All });
 
     [HttpGet("audit-logs")]
     public async Task<IActionResult> AuditLogs(
@@ -465,9 +469,12 @@ public class AdminController : ControllerBase
                 EventType = l.EventType,
                 UserId = l.UserId,
                 UserEmail = l.UserEmail,
+                ClientId = l.ClientId,
                 Endpoint = l.Endpoint,
                 Method = l.Method,
                 IpAddress = l.IpAddress,
+                UserAgent = l.UserAgent,
+                StatusCode = l.StatusCode,
                 Success = l.Success,
                 Timestamp = l.Timestamp.ToString("yyyy-MM-dd HH:mm:ss UTC"),
                 Details = l.Details
@@ -479,6 +486,18 @@ public class AdminController : ControllerBase
 
     private static bool IsKnownActiveBanType(string type)
         => type is "login" or "invite" or "email" or "admin" or "confirm";
+
+    private static async Task<string> TryUnbanAsync(Func<Task<bool>> unban)
+    {
+        try
+        {
+            return await unban() ? "unbanned" : "not-banned";
+        }
+        catch (Exception)
+        {
+            return "error";
+        }
+    }
 
     private static bool IsKnownInviteCodeStatus(string status)
         => status.ToLowerInvariant() is "active" or "exhausted" or "expired" or "revoked";

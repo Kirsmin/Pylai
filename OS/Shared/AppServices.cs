@@ -340,6 +340,7 @@ public static class AppServices
             services.AddHostedService(sp => sp.GetRequiredService<PasswordResetEmailQueue>());
         services.AddScoped<IUserAccessRevoker, UserAccessRevoker>();
         services.AddScoped<IUserHardDeleter, UserHardDeleter>();
+        services.AddScoped<ISystemHealthProbe, SystemHealthProbe>();
         return services;
     }
 

@@ -33,9 +33,21 @@ public class ClientManagementController : ControllerBase
     }
 
     [HttpGet]
-    public async Task<IActionResult> GetAll([FromQuery] int skip = 0, [FromQuery] int take = 20)
+    public async Task<IActionResult> GetAll(
+        [FromQuery] int skip = 0,
+        [FromQuery] int take = 20,
+        [FromQuery] string? search = null,
+        [FromQuery] string? type = null,
+        [FromQuery] string? status = null)
     {
-        var result = await _clientService.ListAsync(Math.Max(0, skip), Math.Clamp(take, 1, 100));
+        if (type is not null && !type.Trim().Equals("public", StringComparison.OrdinalIgnoreCase)
+            && !type.Trim().Equals("confidential", StringComparison.OrdinalIgnoreCase))
+            return BadRequest(new ApiResponse { Success = false, Error = "无效的客户端类型。", ErrorCode = "invalid_request" });
+        if (status is not null && !status.Trim().Equals("enabled", StringComparison.OrdinalIgnoreCase)
+            && !status.Trim().Equals("disabled", StringComparison.OrdinalIgnoreCase))
+            return BadRequest(new ApiResponse { Success = false, Error = "无效的客户端状态。", ErrorCode = "invalid_request" });
+
+        var result = await _clientService.ListAsync(Math.Max(0, skip), Math.Clamp(take, 1, 100), search, type, status);
         return Ok(result);
     }
 
