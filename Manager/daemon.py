@@ -104,10 +104,10 @@ def check_once(ctx: AppContext) -> None:
         _log(f"版本 {version} 已标记跳过，不自动更新。")
         return
     if not manager.auto_update:
-        _log("AutoUpdate 未开启，仅提示。")
+        _log("自动更新未开启，仅提示。")
         return
 
-    _log("AutoUpdate 已开启，开始自动更新（等同 update --from-remote --yes）。")
+    _log("自动更新已开启，开始自动更新。")
     try:
         UpdateService(ctx).update_cli(
             argparse.Namespace(
@@ -145,7 +145,7 @@ def run(ctx: AppContext) -> None:
         manager = ManagerConfig(ctx.manager.path)
         _log(
             f"常驻进程启动：检查间隔 {manager.check_interval_minutes} 分钟，"
-            f"AutoUpdate = {str(manager.auto_update).lower()}。"
+            f"自动更新{'已开启' if manager.auto_update else '未开启'}。"
         )
         while not _STOP:
             try:
@@ -255,7 +255,7 @@ def status(ctx: AppContext) -> None:
         out("常驻进程：未运行")
 
     out(f"检查间隔：{manager.check_interval_minutes} 分钟")
-    out(f"AutoUpdate：{str(manager.auto_update).lower()}（默认关闭，开启后自动更新管理工具 + Pylai 应用）")
+    out(f"自动更新：{'已开启' if manager.auto_update else '未开启'}（开启后自动升级管理工具与 Pylai）")
     out(f"菜单自动拉起：{str(not manager.daemon_stopped).lower()}")
 
     latest = str(state.get("latest_version") or "")

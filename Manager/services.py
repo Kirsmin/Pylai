@@ -721,16 +721,17 @@ class SettingsService:
 
     def view(self) -> None:
         manager = self.ctx.manager
-        out("当前管理工具设置（~/.pylai/ManagerConfig.toml，可手动编辑）：")
-        out(f"  [Manager.Source] Mirror      = {manager.mirror}")
-        out(f"  [Manager.Source] BaseUrl     = {manager.custom_mirror_base or ''}")
-        out(f"  [Updates]        AutoCheck       = {str(manager.auto_check).lower()}")
-        out(f"  [Updates]        AutoUpdate      = {str(manager.auto_update).lower()}")
-        out(f"  [Updates]        CheckIntervalMinutes = {manager.check_interval_minutes}")
-        out(f"  [Updates]        IncludePrerelease = {str(manager.include_prerelease).lower()}")
-        out(f"  [Updates]        DownloadDir     = {manager.download_dir}")
-        out(f"  [Security]       AutoBackupBeforeUpdate = {str(manager.auto_backup).lower()}")
-        out(f"  [Logging]        Level           = {manager.logging_level}")
+        out("管理工具设置（~/.pylai/ManagerConfig.toml，可手动编辑）：")
+        out(f"  镜像源        {manager.mirror}")
+        if manager.custom_mirror_base:
+            out(f"  自定义地址    {manager.custom_mirror_base}")
+        out(f"  自动检查更新  {_on_off(manager.auto_check)}")
+        out(f"  自动更新      {_on_off(manager.auto_update)}")
+        out(f"  检查间隔      {manager.check_interval_minutes} 分钟")
+        out(f"  预发布版本    {'包含' if manager.include_prerelease else '不包含'}")
+        out(f"  下载缓存目录  {manager.download_dir}")
+        out(f"  更新前备份    {_on_off(manager.auto_backup)}")
+        out(f"  日志级别      {manager.logging_level}")
 
     def change_mirror(self) -> None:
         manager = self.ctx.manager
@@ -757,18 +758,20 @@ class SettingsService:
         manager = self.ctx.manager
         enabled = ask_bool("每次运行时自动检查更新并提示？", manager.auto_check)
         manager.set_auto_check(enabled)
-        out(f"AutoCheck 已设为 {str(enabled).lower()}。")
+        out(f"自动检查更新已{_on_off(enabled)}。")
 
     def change_auto_update(self) -> None:
         manager = self.ctx.manager
         enabled = ask_bool(
-            "常驻进程检测到新版本时自动更新（管理工具 + Pylai 应用，等同 update --from-remote --yes）？",
+            "检测到新版本时自动更新（管理工具与 Pylai 一并升级，无需人工确认）？",
             manager.auto_update,
         )
         manager.set_auto_update(enabled)
-        out(f"AutoUpdate 已设为 {str(enabled).lower()}。")
+        out(f"自动更新已{_on_off(enabled)}。")
         if enabled:
-            out(f"常驻进程每 {manager.check_interval_minutes} 分钟检查一次，可用「常驻进程状态」查看。")
+            out(f"常驻进程每 {manager.check_interval_minutes} 分钟检查一次，可在「常驻进程状态」查看。")
+        else:
+            out("检测到新版本时只提示，不自动升级。")
 
     def change_check_interval(self) -> None:
         manager = self.ctx.manager
@@ -779,26 +782,31 @@ class SettingsService:
             maximum=1440,
         )
         manager.set_check_interval(value)
-        out(f"CheckIntervalMinutes 已设为 {manager.check_interval_minutes}（常驻进程下一轮检查生效）。")
+        out(f"检查间隔已设为 {manager.check_interval_minutes} 分钟（常驻进程下一轮生效）。")
 
     def change_include_prerelease(self) -> None:
         manager = self.ctx.manager
         enabled = ask_bool("版本列表是否包含预发布版本？", manager.include_prerelease)
         manager.set_include_prerelease(enabled)
-        out(f"IncludePrerelease 已设为 {str(enabled).lower()}。")
+        out("版本列表已包含预发布版本。" if enabled else "版本列表只显示正式版本。")
 
     def change_download_dir(self) -> None:
         manager = self.ctx.manager
         current = manager.download_dir
         path = ask(f"下载缓存目录（留空恢复默认 {DEFAULT_DOWNLOAD_DIR}）", current).strip()
         manager.set_download_dir(path or str(DEFAULT_DOWNLOAD_DIR))
-        out(f"DownloadDir 已设为 {manager.download_dir}。")
+        out(f"下载缓存目录已设为 {manager.download_dir}。")
 
     def change_auto_backup(self) -> None:
         manager = self.ctx.manager
         enabled = ask_bool("更新前自动备份数据库？", manager.auto_backup)
         manager.set_auto_backup(enabled)
-        out(f"AutoBackupBeforeUpdate 已设为 {str(enabled).lower()}。")
+        out(f"更新前自动备份已{_on_off(enabled)}。")
+
+
+def _on_off(flag: bool) -> str:
+    """设置项的展示文案：开启/关闭（不把 TOML 布尔值暴露到界面上）。"""
+    return "开启" if flag else "关闭"
 
 
 # ============================================================================

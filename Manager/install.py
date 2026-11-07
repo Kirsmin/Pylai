@@ -17,6 +17,7 @@ import socket
 import string
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import tomllib
@@ -73,6 +74,7 @@ from core import (
     validate_answers,
     verify_public_entry,
 )
+from mpi import MpiImporter, download_package
 
 
 # ============================================================================
@@ -235,6 +237,7 @@ class InstallWizard:
     """分阶段安装向导，支持返回上一步和查看帮助。"""
 
     PHASES: list[WizardPhase] = [
+        WizardPhase("安装方式", ["install_mode"]),
         WizardPhase("基础配置", ["public_url", "public_port", "api_port"], help_topic="public_url"),
         WizardPhase("数据库", ["db_user", "db_name"], help_topic="db_password"),
         WizardPhase("初始账号", ["max_account", "admin_account", "user_account"]),
@@ -251,10 +254,16 @@ class InstallWizard:
     def run(self) -> InstallAnswers:
         """运行向导，返回收集到的答案。"""
         out("\nPylai 安装")
-        out("  输入 ? 查看当前阶段帮助，< 返回上一阶段，! 跳过当前阶段。")
 
         while self._phase_idx < len(self.PHASES):
+            # 迁入安装：配置、账号、证书全部来自迁移包，后续阶段不再询问
+            if self.answers.mpi_source:
+                break
+
             phase = self.PHASES[self._phase_idx]
+            if self._phase_idx == 0:
+                out("  输入 ? 查看当前阶段帮助，< 返回上一阶段，! 跳过当前阶段。")
+
             if not phase.required:
                 while True:
                     raw = input(
@@ -300,6 +309,8 @@ class InstallWizard:
 
     def _collect_field(self, field: str) -> None:
         match field:
+            case "install_mode":
+                self._collect_install_mode()
             case "public_url":
                 self.answers.public_url = self._ask(
                     "对外访问地址", self._detect_public_url(), help_topic="public_url"
@@ -337,6 +348,23 @@ class InstallWizard:
                 self.answers.extra_cors_origins = split_csv(value)
             case "mfa":
                 self._collect_mfa()
+
+    def _collect_install_mode(self) -> None:
+        out("\n选择安装方式")
+        out("  [1] 全新安装")
+        out("  [2] 迁入安装（从 *.mpi.zip / URL 恢复）")
+
+        while True:
+            choice = self._ask("请选择", "1")
+            if choice == "1":
+                return
+            if choice == "2":
+                break
+            out("! 选择无效。")
+
+        source = self._ask("迁移包来源（本地文件路径或 http(s) URL）")
+        self.answers.mpi_source = normalize_mpi_source(source)
+        out("  迁入安装：配置、账号与证书将从迁移包恢复，后续步骤不再询问。")
 
     def _ask(
         self,
@@ -482,6 +510,21 @@ class InstallWizard:
                 False,
             )
 
+
+def normalize_mpi_source(raw: str) -> str:
+    """规范化迁移包来源：http(s) URL 原样返回，本地路径必须是已存在的文件。"""
+    value = raw.strip()
+    if value.startswith(("http://", "https://")):
+        return value
+
+    path = Path(value).expanduser()
+    if not path.is_file():
+        raise ManageError(f"迁移包不存在: {path}")
+    if not path.name.endswith(".mpi.zip"):
+        raise ManageError(f"迁移包需以 .mpi.zip 结尾: {path.name}")
+    return str(path)
+
+
 def print_swap_hint_if_low_memory() -> None:
     """主机内存低于 2 GiB 时提示创建 Swap（仅提示，不执行任何操作）。"""
     try:
@@ -518,6 +561,19 @@ class InstallService:
         tar_path = self._resolve_install_tar(args)
         image = self.ctx.docker.load_image_tar(tar_path)
 
+        mpi_source = getattr(args, "from_mpi", None) or getattr(args, "from_mpi_url", None)
+        if mpi_source:
+            self._install_from_mpi(
+                mpi_source,
+                tar_path=tar_path,
+                image=image,
+                yes=bool(args.yes),
+                force=bool(getattr(args, "force", False)),
+                public_url=getattr(args, "public_url", None),
+                sha256_expected=getattr(args, "mpi_sha256", None),
+            )
+            return
+
         # 判断模式
         from_existing = bool(args.pylai_config)
         use_env = bool(args.env_file or args.yes)
@@ -540,8 +596,8 @@ class InstallService:
             # 交互模式：新向导流程
             self._interactive_install(tar_path, image, allow_compat=allow_compat)
 
-    def install_interactive(self) -> None:
-        """交互菜单入口。"""
+    def install_interactive(self, *, migrate: bool = False) -> None:
+        """交互菜单入口；migrate=True 时直接进入迁入安装（迁移包来源在镜像之后询问）。"""
         print_swap_hint_if_low_memory()
         source = choose_install_source("请选择安装包的来源")
         client = ReleaseClient(self.ctx.manager)
@@ -553,6 +609,15 @@ class InstallService:
             tar_path = select_tar(yes=False)
 
         image = self.ctx.docker.load_image_tar(tar_path)
+
+        if migrate:
+            package = ask("迁移包来源（本地文件路径或 http(s) URL）")
+            self._install_from_mpi(
+                normalize_mpi_source(package), tar_path=tar_path, image=image,
+                yes=False, force=False,
+            )
+            return
+
         self._interactive_install(tar_path, image, allow_compat=False)
 
     # ========================================================================
@@ -563,6 +628,12 @@ class InstallService:
         ctx = self.ctx
         wizard = InstallWizard()
         answers = wizard.run()
+
+        if answers.mpi_source:
+            self._install_from_mpi(
+                answers.mpi_source, tar_path=tar_path, image=image, yes=False, force=False
+            )
+            return
 
         if not answers.db_password:
             answers.db_password = secrets.token_hex(16)
@@ -754,6 +825,58 @@ class InstallService:
             return ensure_remote_tar(client, self.ctx.manager, version, force=bool(getattr(args, "force", False)))
         return select_tar(yes=args.yes)
 
+    # ========================================================================
+    # 迁入安装（--from-mpi / --from-mpi-url / 向导「迁入安装」共用）
+    # ========================================================================
+    def _install_from_mpi(
+        self,
+        source: str,
+        *,
+        tar_path: Path,
+        image: str,
+        yes: bool,
+        force: bool,
+        public_url: str | None = None,
+        sha256_expected: str | None = None,
+    ) -> None:
+        version = (parse_tar(tar_path) or (__version__, host_arch()))[0]
+        package, downloaded = self._fetch_mpi(source, sha256_expected=sha256_expected)
+        try:
+            MpiImporter(self.ctx).restore(
+                package,
+                image=image,
+                target_version=version,
+                yes=yes,
+                force=force,
+                public_url=public_url,
+            )
+        finally:
+            if downloaded:
+                shutil.rmtree(package.parent, ignore_errors=True)
+
+    def _fetch_mpi(
+        self, source: str, *, sha256_expected: str | None = None
+    ) -> tuple[Path, bool]:
+        """返回（本地迁移包路径，是否为临时下载）。"""
+        if not source.startswith(("http://", "https://")):
+            path = Path(source).expanduser()
+            if not path.is_file():
+                raise ManageError(f"迁移包不存在: {path}")
+            return path, False
+
+        if not sha256_expected and sys.stdin.isatty():
+            sha256_expected = (
+                ask("迁移包 SHA-256（留空跳过核对）", "", allow_blank=True) or None
+            )
+
+        folder = Path(tempfile.mkdtemp(prefix="pylai-mpi-dl-"))
+        target = folder / "download.mpi.zip"
+        download_package(source, target, sha256_expected=sha256_expected)
+        return target, True
+
+    # ========================================================================
+    # 辅助方法
+    # ========================================================================
     def _answers_from_config(self, args: argparse.Namespace) -> InstallAnswers:
         """从现有配置提取答案。"""
         source = Path(args.pylai_config).expanduser()

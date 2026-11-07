@@ -52,6 +52,7 @@ from core import (
     utc_now_iso,
 )
 import daemon
+import mpi
 from install import InstallService, UpdateService
 from services import (
     BackupService,
@@ -187,7 +188,10 @@ class InteractiveMenu:
                 ("卸载 Pylai", lambda: uninstall(self.ctx, yes=False, purge=False)),
             ])
         else:
-            items.append(("安装 Pylai", lambda: InstallService(self.ctx).install_interactive()))
+            items.extend([
+                ("安装 Pylai", lambda: InstallService(self.ctx).install_interactive()),
+                ("迁入安装", lambda: InstallService(self.ctx).install_interactive(migrate=True)),
+            ])
         self.run_submenu("安装与更新", items)
 
     def _check_updates(self) -> None:
@@ -201,11 +205,11 @@ class InteractiveMenu:
         ]
         if self.ctx.state.installed:
             items.extend([
-                ("启动（收敛全部服务）", lambda: service_action(self.ctx, "start")),
+                ("启动服务", lambda: service_action(self.ctx, "start")),
                 ("停止", lambda: service_action(self.ctx, "stop")),
                 ("重启", lambda: service_action(self.ctx, "restart")),
-                ("手动拉起（compose up -d）", lambda: converge_stack(self.ctx)),
-                ("Compose 直通（手动操作容器）", self._compose_passthrough),
+                ("手动拉起服务", lambda: converge_stack(self.ctx)),
+                ("直接操作容器", self._compose_passthrough),
                 ("组件管理", lambda: ComponentService(self.ctx).manage()),
                 ("日志", self._logs_menu),
             ])
@@ -379,6 +383,8 @@ class InteractiveMenu:
             ("创建数据库备份", backup.export),
             ("恢复数据库备份", backup.restore_interactive),
             ("查看备份", backup.list_backups),
+            ("迁出完整数据", lambda: mpi.export_interactive(self.ctx)),
+            ("迁移包管理", self._migrate_packages),
         ]
         if self.ctx.docker.service_running():
             security = SecurityService(self.ctx)
@@ -390,6 +396,27 @@ class InteractiveMenu:
             ])
         self.run_submenu("数据与安全", items)
 
+    def _migrate_packages(self) -> None:
+        self.run_submenu(
+            "迁移包",
+            [
+                ("查看迁移包", mpi.print_packages),
+                ("提供下载服务", lambda: mpi.serve(self.ctx)),
+                ("查看下载服务", mpi.serve_status),
+                ("停止下载服务", mpi.stop_serving),
+                ("清理全部迁移包", self._clean_migrate),
+            ],
+        )
+
+    def _clean_migrate(self) -> None:
+        if not mpi.list_packages():
+            out("没有可清理的迁移包。")
+            return
+        if not confirm_danger("将删除 ~/.pylai/mpi 下的全部迁移包。"):
+            out("已取消。")
+            return
+        mpi.clean_packages()
+
     def _tools(self) -> None:
         settings = SettingsService(self.ctx)
         self.run_submenu(
@@ -399,7 +426,7 @@ class InteractiveMenu:
                 ("查看管理工具设置", settings.view),
                 ("修改镜像源", settings.change_mirror),
                 ("自动检查更新", settings.change_auto_check),
-                ("自动更新（AutoUpdate）", settings.change_auto_update),
+                ("自动更新", settings.change_auto_update),
                 ("检查间隔（分钟）", settings.change_check_interval),
                 ("包含预发布版本", settings.change_include_prerelease),
                 ("下载缓存目录", settings.change_download_dir),
@@ -462,8 +489,12 @@ def _apply_memory_tier(ctx: AppContext, args: argparse.Namespace) -> None:
 
 
 def cmd_install(ctx: AppContext, args: argparse.Namespace) -> None:
+    mpi_source = getattr(args, "from_mpi", None) or getattr(args, "from_mpi_url", None)
     if ctx.state.installed:
-        raise ManageError("检测到已有安装。如需重新安装，请先卸载。")
+        # 迁入安装是唯一允许覆盖已安装实例的路径：必须显式 --force，
+        # 覆盖确认由 MpiImporter 二次要求（非 --yes 时输入 DELETE）
+        if not (mpi_source and getattr(args, "force", False)):
+            raise ManageError("检测到已有安装。如需重新安装，请先卸载。")
 
     _apply_memory_tier(ctx, args)
     InstallService(ctx).install_cli(args)
@@ -601,6 +632,49 @@ def cmd_backup(ctx: AppContext, args: argparse.Namespace) -> None:
             raise ManageError("请指定 backup 子命令: create / list / restore <file>")
 
 
+def cmd_migrate(ctx: AppContext, args: argparse.Namespace) -> None:
+    """迁移包：export / list / serve / stop / clean。"""
+    match args.migrate_cmd:
+        case "export":
+            include_logs = not args.no_logs
+            target = mpi.MpiExporter(ctx).export(
+                output=Path(args.output).expanduser() if args.output else None,
+                include_logs=include_logs,
+                full_logs=bool(args.full_logs) and include_logs,
+            )
+            if args.serve:
+                mpi.serve(
+                    ctx, package=target, bind=args.bind, port=args.port, minutes=args.minutes
+                )
+        case "list":
+            mpi.print_packages()
+        case "serve":
+            mpi.serve(
+                ctx,
+                package=_pick_package(args.id),
+                bind=args.bind,
+                port=args.port,
+                minutes=args.minutes,
+            )
+        case "stop":
+            mpi.stop_serving()
+        case "clean":
+            mpi.clean_packages()
+        case _:
+            raise ManageError("请指定 migrate 子命令: export / list / serve / stop / clean")
+
+
+def _pick_package(index: int | None) -> Path | None:
+    if index is None:
+        return None
+    entries = mpi.list_packages()
+    if not entries:
+        raise ManageError(f"没有迁移包：{mpi.MPI_DIR} 为空。")
+    if not 1 <= index <= len(entries):
+        raise ManageError(f"--id 越界：当前共 {len(entries)} 个迁移包。")
+    return entries[index - 1]["path"]
+
+
 def cmd_uninstall(ctx: AppContext, args: argparse.Namespace) -> None:
     uninstall(ctx, yes=args.yes, purge=args.purge)
 
@@ -690,7 +764,27 @@ def build_parser() -> argparse.ArgumentParser:
     install_p.add_argument(
         "--force",
         action="store_true",
-        help="忽略下载缓存，强制重新下载",
+        help="忽略下载缓存强制重新下载；迁入安装时放行覆盖（需再输入 DELETE 确认）",
+    )
+    install_p.add_argument(
+        "--from-mpi",
+        metavar="FILE",
+        help="迁入安装：从本地迁移包（*.mpi.zip）恢复，配置与数据全部来自该包",
+    )
+    install_p.add_argument(
+        "--from-mpi-url",
+        metavar="URL",
+        help="迁入安装：从 http(s) URL 拉取迁移包并恢复",
+    )
+    install_p.add_argument(
+        "--mpi-sha256",
+        metavar="HASH",
+        help="迁入安装：迁移包 SHA-256，用于下载后二次核对",
+    )
+    install_p.add_argument(
+        "--public-url",
+        metavar="URL",
+        help="迁入安装：覆盖迁移包内的公网地址（默认沿用来源地址）",
     )
 
     update_p = subparsers.add_parser("update", help="更新 Pylai")
@@ -809,6 +903,48 @@ def build_parser() -> argparse.ArgumentParser:
     restore_p = backup_sub.add_parser("restore", help="从备份恢复")
     restore_p.add_argument("file", nargs="?")
 
+    migrate_p = subparsers.add_parser(
+        "migrate",
+        help="迁移包（整机迁出/迁入）",
+        description=(
+            "把数据库、配置与证书、数据卷密钥打包为加密的 *.mpi.zip，供另一台机器"
+            "执行 `install --from-mpi` 或 `install --from-mpi-url` 恢复。"
+        ),
+    )
+    migrate_sub = migrate_p.add_subparsers(dest="migrate_cmd")
+
+    migrate_export_p = migrate_sub.add_parser("export", help="迁出完整数据")
+    migrate_export_p.add_argument(
+        "--output", metavar="FILE", help="输出路径（默认 ~/.pylai/mpi/<随机>/<时间>.mpi.zip）"
+    )
+    migrate_export_p.add_argument(
+        "--full-logs", action="store_true", help="打包全部历史日志（体积可能显著增大）"
+    )
+    migrate_export_p.add_argument("--no-logs", action="store_true", help="不打包日志")
+    migrate_export_p.add_argument(
+        "--serve", action="store_true", help="导出后立即开启临时下载服务"
+    )
+
+    migrate_sub.add_parser("list", help="列出迁移包")
+
+    migrate_serve_p = migrate_sub.add_parser(
+        "serve", help="临时提供迁移包下载（随机路径 + 口令 + 限时）"
+    )
+    migrate_serve_p.add_argument("--id", type=int, help="迁移包序号（见 migrate list）")
+    migrate_serve_p.add_argument(
+        "--bind", default="127.0.0.1", help="监听地址（跨机拉取用 0.0.0.0）"
+    )
+    migrate_serve_p.add_argument("--port", type=int, default=0, help="监听端口（默认随机空闲端口）")
+    migrate_serve_p.add_argument("--minutes", type=int, default=30, help="有效期分钟（默认 30）")
+
+    migrate_sub.add_parser("stop", help="停止下载服务")
+    migrate_sub.add_parser("clean", help="删除全部迁移包")
+
+    migrate_p.set_defaults(
+        id=None, output=None, full_logs=False, no_logs=False,
+        serve=False, bind="127.0.0.1", port=0, minutes=30,
+    )
+
     uninstall_p = subparsers.add_parser("uninstall", help="卸载")
     uninstall_p.add_argument("--purge", action="store_true", help="完全卸载（删除所有数据）")
 
@@ -867,6 +1003,7 @@ COMMANDS: dict[str, Callable[[AppContext, argparse.Namespace], None]] = {
     "logs": cmd_logs,
     "config": cmd_config,
     "backup": cmd_backup,
+    "migrate": cmd_migrate,
     "uninstall": cmd_uninstall,
     "rotate-keys": cmd_rotate_keys,
     "user": cmd_user,
