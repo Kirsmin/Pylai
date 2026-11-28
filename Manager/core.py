@@ -234,7 +234,7 @@ STATUS_OPTIONS: list[tuple[str, str]] = [
     ("banned — 封禁", "banned"),
 ]
 
-__version__ = "0.1.50"
+__version__ = "0.1.51"
 
 
 class ManageError(Exception):
@@ -2711,6 +2711,8 @@ services:
   postgres:
     image: {postgres_image}
     restart: unless-stopped
+    # tini 作为 PID 1 回收 healthcheck 超时遗留的孤儿进程，防僵尸累积
+    init: true
     # 内存护栏（可被 docker-compose.override.yml 覆盖）
     mem_limit: {pg_mem}
     mem_reservation: {pg_mem_res}
@@ -2743,6 +2745,8 @@ services:
   redis:
     image: {redis_image}
     restart: unless-stopped
+    # tini 作为 PID 1 回收 healthcheck 超时遗留的孤儿进程，防僵尸累积
+    init: true
     mem_limit: {rd_mem}
     mem_reservation: {rd_mem_res}
     volumes:
@@ -2761,7 +2765,8 @@ services:
         max-size: "10m"
         max-file: "3"
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a $$REDIS_PASSWORD --raw incr ping | grep -qE '^[0-9]+$'"]
+      # ping 不写 keyspace（原 incr ping 会让 ping 键无限增长）；错密码输出 NOAUTH 不会假通过
+      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a $$REDIS_PASSWORD ping | grep -q '^PONG$'"]
       interval: 5s
       timeout: 3s
       retries: 5
