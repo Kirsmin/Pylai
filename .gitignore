@@ -56,11 +56,11 @@ certs/
 # 杂项
 **/MainConfig.toml
 
-# 开发辅助文件不入库
-**/project.md
-**/Change.md
-**/API.md
-**/AGENTS.md
+# 内部开发文档不入库（Project.md 索引 + DevDoc/ 主题文档 + AGENTS.md）
+/Project.md
+/AGENTS.md
+/DevDoc/
+/scripts/docctl.py
 
 # pnpm 本地 store（沙箱内安装用，不入库）
 **/.pnpm-store/
@@ -68,7 +68,5 @@ certs/
 # 本地参考备份（bk-Pylai-20260808，含文档，不入库）
 bk-Pylai-20260808/
 
-# 安全与部署文档保持本地封闭（用户决策 2026-08-26），不入库
-SECURITY.md
+# 本地私密文件不入库
 .tmp-ecs-sshcfg
-Pylai_Log_Issue_Report.md
