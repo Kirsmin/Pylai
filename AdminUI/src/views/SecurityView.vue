@@ -42,13 +42,13 @@ const mfaStateKnown = computed(() => authStore.mfaStatus === 'configured' || aut
 const mfaSummary = computed(() => {
   switch (authStore.mfaStatus) {
     case 'configured':
-      return { title: '已配置第二因素', tone: 'success' as const, badge: '已保护' }
+      return { title: '已配置 MFA', tone: 'success' as const, badge: '已配置' }
     case 'unconfigured':
-      return { title: '尚未配置第二因素', tone: 'warning' as const, badge: '建议配置' }
+      return { title: '未配置 MFA', tone: 'warning' as const, badge: '未配置' }
     case 'error':
-      return { title: 'MFA 状态加载失败', tone: 'danger' as const, badge: '加载失败' }
+      return { title: '状态加载失败', tone: 'danger' as const, badge: '加载失败' }
     default:
-      return { title: 'MFA 状态未知', tone: 'neutral' as const, badge: '状态未知' }
+      return { title: '状态未知', tone: 'neutral' as const, badge: '状态未知' }
   }
 })
 
@@ -158,7 +158,7 @@ async function confirmAddPasskey() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ registrationId: data.registrationId, name, response })
     })
-    passkeyMessage.value = 'Passkey 已注册。'
+    passkeyMessage.value = '已注册'
     addNameModalVisible.value = false
     await load()
   } catch (err) {
@@ -199,7 +199,7 @@ function requestRemoveCredential(credential: { id: number }) {
   }
   dialog.warning({
     title: '删除最后一个 MFA 方法？',
-    content: '该 Passkey 是当前账户唯一的第二因素。删除后账户将没有任何 MFA 方法：若策略强制要求 MFA，敏感管理操作将无法完成 Step-up 验证；已配置的 Step-up 状态也会失效。',
+    content: '删除后账户将没有任何 MFA 方法，敏感操作可能无法完成。',
     positiveText: '仍然删除',
     negativeText: '取消',
     onPositiveClick: () => removeCredential(credential.id)
@@ -223,24 +223,23 @@ onMounted(load)
 
 <template>
   <section class="admin-page">
-    <PageHeader title="账户安全" subtitle="管理当前账户的第二因素认证，用于敏感操作 Step-up 验证。">
+    <PageHeader title="账户安全">
       <template #actions>
-        <NButton quaternary :loading="passkeyListLoading" @click="load">刷新状态</NButton>
+        <NButton quaternary :loading="passkeyListLoading" @click="load">刷新</NButton>
       </template>
     </PageHeader>
 
     <div class="security-summary admin-panel">
       <div>
-        <span class="summary-kicker">MFA 状态</span>
+        <span class="summary-kicker micro-label">MFA</span>
         <strong>{{ mfaSummary.title }}</strong>
         <span v-if="mfaStateKnown" class="muted">
           TOTP {{ authStore.mfaTotpEnabled ? '已启用' : '未启用' }} · Passkey {{ authStore.mfaWebAuthnCount }} 个
         </span>
-        <span v-else class="muted">无法确认当前账户的第二因素配置。</span>
       </div>
       <div class="summary-badges">
         <AppBadge :tone="mfaSummary.tone">{{ mfaSummary.badge }}</AppBadge>
-        <AppBadge v-if="authStore.mfaStatus === 'configured' && authStore.mfaRequired" tone="info">策略要求 MFA</AppBadge>
+        <AppBadge v-if="authStore.mfaStatus === 'configured' && authStore.mfaRequired" tone="info">强制 MFA</AppBadge>
         <NButton
           v-if="authStore.mfaStatus === 'unknown' || authStore.mfaStatus === 'error'"
           size="small"
@@ -257,14 +256,14 @@ onMounted(load)
         <div class="security-card-header">
           <div>
             <h3>TOTP 认证器</h3>
-            <p>使用支持 RFC 6238 的认证器生成 6 位一次性验证码。</p>
+            <p>认证器动态验证码</p>
           </div>
           <AppBadge :tone="totpCardBadge.tone">{{ totpCardBadge.text }}</AppBadge>
         </div>
 
         <div class="security-card-body">
           <template v-if="authStore.mfaTotpEnabled && mfaStateKnown">
-            <p class="muted">当前账户已启用 TOTP。</p>
+            <p class="muted">已启用</p>
             <p v-if="authStore.mfaTotpLastUsedAt" class="small muted">
               最近使用 <DateTimeText :value="authStore.mfaTotpLastUsedAt" />
             </p>
@@ -272,10 +271,10 @@ onMounted(load)
           </template>
           <template v-else-if="mfaStateKnown">
             <NAlert v-if="insecureContext" type="warning" :show-icon="false">
-              当前页面不是安全上下文，无法设置 TOTP。
+              需要 HTTPS 环境
             </NAlert>
             <NButton v-if="!secret" type="primary" :loading="busy" :disabled="insecureContext" @click="beginTotp">
-              开始设置 TOTP
+              开始设置
             </NButton>
             <div v-else class="totp-enrollment">
               <div class="qr-wrap">
@@ -290,7 +289,7 @@ onMounted(load)
                   </div>
                 </div>
                 <div>
-                  <span class="field-label">验证一次性验证码</span>
+                  <span class="field-label">输入验证码</span>
                   <NInputOtp
                     v-model:value="code"
                     :length="6"
@@ -309,8 +308,6 @@ onMounted(load)
           <StateBlock
             v-else
             :state="authStore.mfaStatus === 'error' ? 'error' : 'loading'"
-            error-text="TOTP 状态加载失败"
-            loading-text="正在加载 TOTP 状态…"
           />
           <NAlert v-if="totpError" type="error" :show-icon="false">{{ totpError }}</NAlert>
         </div>
@@ -319,8 +316,8 @@ onMounted(load)
       <article class="admin-panel security-card">
         <div class="security-card-header">
           <div>
-            <h3>Passkey / WebAuthn</h3>
-            <p>使用硬件安全密钥、系统凭据或生物识别完成强认证。</p>
+            <h3>Passkey</h3>
+            <p>设备生物识别或安全密钥</p>
           </div>
           <AppBadge :tone="passkeyCardBadge.tone">{{ passkeyCardBadge.text }}</AppBadge>
         </div>
@@ -330,10 +327,14 @@ onMounted(load)
               添加 Passkey
             </NButton>
           </div>
-          <p v-if="insecureContext" class="field-hint">当前页面不是安全上下文，WebAuthn 不可用。</p>
+          <p v-if="insecureContext" class="field-hint">需要 HTTPS 环境</p>
           <p v-if="passkeyMessage" class="success-msg">{{ passkeyMessage }}</p>
-          <LoadingBars v-if="passkeyListLoading" compact label="正在加载 Passkey 列表…" />
+          <LoadingBars v-if="passkeyListLoading" compact />
           <template v-else>
+            <NAlert v-if="authStore.mfaCredentialsError" type="error" :show-icon="false">
+              列表加载失败
+              <NButton size="tiny" quaternary @click="load">重试</NButton>
+            </NAlert>
             <div v-for="credential in authStore.mfaWebAuthnCredentials" :key="credential.id" class="admin-line-card passkey-row">
               <div class="passkey-row-main">
                 <div class="passkey-row-head">
@@ -361,7 +362,7 @@ onMounted(load)
                 </NButton>
               </div>
             </div>
-            <p v-if="!authStore.mfaWebAuthnCredentials.length && !passkeyListLoading" class="muted small">尚未注册 Passkey</p>
+            <p v-if="!authStore.mfaWebAuthnCredentials.length && !authStore.mfaCredentialsError" class="muted small">尚未注册</p>
           </template>
           <NAlert v-if="passkeyError" type="error" :show-icon="false">{{ passkeyError }}</NAlert>
         </div>
@@ -370,12 +371,12 @@ onMounted(load)
 
     <NModal v-model:show="addNameModalVisible" preset="card" title="添加 Passkey" style="max-width: 420px;">
       <div class="passkey-modal-body">
-        <p class="muted">为新的 Passkey 命名（可选），便于区分不同设备。</p>
+        <p class="muted">命名（可选）</p>
         <NInput
           v-model:value="addNameValue"
           maxlength="64"
           show-count
-          placeholder="例如：MacBook Touch ID"
+          placeholder="设备名称"
           @keyup.enter="confirmAddPasskey"
         />
       </div>
@@ -383,7 +384,7 @@ onMounted(load)
         <div class="passkey-modal-footer">
           <NButton quaternary @click="addNameModalVisible = false">取消</NButton>
           <NButton type="primary" :loading="addNameBusy" :disabled="addNameValue.length > 64" @click="confirmAddPasskey">
-            继续注册
+            注册
           </NButton>
         </div>
       </template>
@@ -394,7 +395,7 @@ onMounted(load)
         v-model:value="renameValue"
         maxlength="64"
         show-count
-        placeholder="留空则使用默认名称"
+        placeholder="留空使用默认名称"
         @keyup.enter="confirmRename"
       />
       <template #footer>

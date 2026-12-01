@@ -64,7 +64,7 @@ async function load(silent = false) {
     }
     if (err instanceof ApiError && err.status === 404) {
       state.value = 'error'
-      errorText.value = '该应用不存在或已被删除。'
+      errorText.value = '应用不存在'
       return
     }
     errorText.value = err instanceof Error ? err.message : '加载失败'
@@ -115,7 +115,7 @@ function guardDirty(tab: TabKey, action: () => void) {
   }
   dialog.warning({
     title: '放弃未保存的修改？',
-    content: '当前标签页有尚未保存的修改，切换后将丢失。',
+    content: '切换后修改将丢失',
     positiveText: '放弃修改',
     negativeText: '继续编辑',
     onPositiveClick: () => {
@@ -134,7 +134,7 @@ onBeforeRouteLeave(() => {
   return new Promise<boolean>((resolve) => {
     dialog.warning({
       title: '放弃未保存的修改？',
-      content: '当前标签页有尚未保存的修改，离开后将丢失。',
+      content: '离开后修改将丢失',
       positiveText: '放弃修改',
       negativeText: '继续编辑',
       onPositiveClick: () => resolve(true),
@@ -150,7 +150,7 @@ async function saveTab(tab: 'auth' | 'callbacks' | 'brand' | 'advanced') {
   const body: Record<string, unknown> = {}
   if (tab === 'auth') {
     if (!authDraft.value.scopes.length || !authDraft.value.grantTypes.length) {
-      message.error('授权范围与授权流程均不能为空')
+      message.error('授权范围与流程不能为空')
       return
     }
     body.scopes = normalizeValues(authDraft.value.scopes)
@@ -160,7 +160,7 @@ async function saveTab(tab: 'auth' | 'callbacks' | 'brand' | 'advanced') {
     const invalid = [...normalizeValues(callbacksDraft.value.redirectUris), ...normalizeValues(callbacksDraft.value.postLogoutRedirectUris)]
       .find((uri) => !isValidRedirectUri(uri))
     if (invalid) {
-      message.error(`非法回调地址：${invalid}`)
+      message.error(`回调地址无效：${invalid}`)
       return
     }
     body.redirectUris = normalizeValues(callbacksDraft.value.redirectUris)
@@ -168,11 +168,11 @@ async function saveTab(tab: 'auth' | 'callbacks' | 'brand' | 'advanced') {
   }
   if (tab === 'brand') {
     if (!brandDraft.value.displayName.trim()) {
-      message.error('显示名称不能为空')
+      message.error('请输入显示名称')
       return
     }
     if (!isValidHomepage(brandDraft.value.homepageUrl)) {
-      message.error('主页地址必须是完整的 http:// 或 https:// URL')
+      message.error('请输入完整的 http(s) 地址')
       return
     }
     body.displayName = brandDraft.value.displayName.trim()
@@ -224,7 +224,7 @@ async function confirmRotate() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ clientSecret: rotateSecret.value.trim() })
     })
-    message.success('客户端密钥已轮换')
+    message.success('密钥已轮换')
     rotateVisible.value = false
     await load(true)
   } catch (err) {
@@ -241,15 +241,13 @@ function toggleDisable() {
   const disabling = !target.isDisabled
   dialog.warning({
     title: disabling ? '禁用应用' : '启用应用',
-    content: disabling
-      ? `确定禁用“${target.displayName}”吗？禁用后该应用的授权与令牌请求将立即被拒绝。`
-      : `确定启用“${target.displayName}”吗？启用后该应用将恢复授权能力。`,
+    content: disabling ? `禁用“${target.displayName}”？` : `启用“${target.displayName}”？`,
     positiveText: disabling ? '禁用' : '启用',
     negativeText: '取消',
     onPositiveClick: async () => {
       try {
         await authStore.request(`/api/clients/${encodeURIComponent(target.id)}/${disabling ? 'disable' : 'enable'}`, { method: 'PATCH' })
-        message.success(disabling ? '应用已禁用' : '应用已启用')
+        message.success(disabling ? '已禁用' : '已启用')
         await load(true)
       } catch (err) {
         message.error(err instanceof Error ? err.message : '操作失败')
@@ -262,8 +260,8 @@ function confirmDelete() {
   if (!client.value) return
   const target = client.value
   dialog.error({
-    title: '删除 OAuth 应用',
-    content: `确定删除“${target.displayName}”（${target.clientId}）吗？现有授权集成将立即失效，且无法恢复。`,
+    title: '删除应用',
+    content: `删除“${target.displayName}”？不可恢复。`,
     positiveText: '删除',
     negativeText: '取消',
     onPositiveClick: async () => {
@@ -349,17 +347,15 @@ const normalizedType = computed(() => (client.value ? normalizeClientType(client
       </template>
     </PageHeader>
 
-    <StateBlock v-if="state === 'loading'" state="loading" loading-text="正在加载应用详情…" />
+    <StateBlock v-if="state === 'loading'" state="loading" />
     <StateBlock
       v-else-if="state === 'forbidden'"
       state="forbidden"
-      forbidden-text="没有权限查看该应用"
-      description="该能力仅对 max 用户组开放。"
+      forbidden-text="无权限查看"
     />
     <StateBlock
       v-else-if="state === 'error'"
       state="error"
-      error-text="应用详情加载失败"
       :description="errorText"
       retryable
       @retry="load()"
@@ -404,15 +400,14 @@ const normalizedType = computed(() => (client.value ? normalizeClientType(client
           <div class="secret-panel">
             <div class="secret-copy">
               <strong>客户端密钥</strong>
-              <span class="muted">后端不会返回现有 Secret。轮换是独立操作，立即生效并使旧 Secret 失效。</span>
+              <span class="muted">轮换后旧密钥立即失效</span>
             </div>
-            <NButton v-if="endpointAllowed('PUT', '/api/clients/{id}')" @click="openRotate">轮换 Secret</NButton>
+            <NButton v-if="endpointAllowed('PUT', '/api/clients/{id}')" @click="openRotate">轮换密钥</NButton>
           </div>
 
           <div class="danger-panel">
             <div class="danger-copy">
               <strong>危险操作</strong>
-              <span class="muted">禁用后立即拒绝该应用的授权与令牌请求；删除后所有授权集成失效且无法恢复。</span>
             </div>
             <div class="danger-actions">
               <NButton v-if="endpointAllowed('PATCH', '/api/clients/{id}/disable') && !client.isDisabled" type="warning" secondary @click="toggleDisable">禁用应用</NButton>
@@ -449,7 +444,7 @@ const normalizedType = computed(() => (client.value ? normalizeClientType(client
             </div>
             <div v-if="callbacksDraft.redirectUris.length" class="uri-editor-list">
               <div v-for="(_, index) in callbacksDraft.redirectUris" :key="`redirect-${index}`" class="uri-editor-row">
-                <NInput v-model:value="callbacksDraft.redirectUris[index]" placeholder="https:// 开头的回调地址" />
+                <NInput v-model:value="callbacksDraft.redirectUris[index]" placeholder="https://…" />
                 <NButton quaternary @click="removeDraftUri('redirect', index)">删除</NButton>
               </div>
             </div>
@@ -462,7 +457,7 @@ const normalizedType = computed(() => (client.value ? normalizeClientType(client
             </div>
             <div v-if="callbacksDraft.postLogoutRedirectUris.length" class="uri-editor-list">
               <div v-for="(_, index) in callbacksDraft.postLogoutRedirectUris" :key="`logout-${index}`" class="uri-editor-row">
-                <NInput v-model:value="callbacksDraft.postLogoutRedirectUris[index]" placeholder="https:// 开头的退出回调地址" />
+                <NInput v-model:value="callbacksDraft.postLogoutRedirectUris[index]" placeholder="https://…" />
                 <NButton quaternary @click="removeDraftUri('logout', index)">删除</NButton>
               </div>
             </div>
@@ -481,7 +476,7 @@ const normalizedType = computed(() => (client.value ? normalizeClientType(client
             </div>
             <div class="form-field">
               <span class="field-label">主页 URL</span>
-              <NInput v-model:value="brandDraft.homepageUrl" placeholder="https:// 开头的应用主页" />
+              <NInput v-model:value="brandDraft.homepageUrl" placeholder="https://…" />
             </div>
           </div>
           <div class="form-field">
@@ -510,7 +505,7 @@ const normalizedType = computed(() => (client.value ? normalizeClientType(client
           <div class="setting-line">
             <div>
               <strong>Fajor 认证标记</strong>
-              <span class="muted">在授权页面标记该应用为已认证应用，仅对通过内部审核的应用开启。</span>
+              <span class="muted">在授权页展示认证标记</span>
             </div>
             <NSwitch v-model:value="advancedDraft.isFajorCertified" />
           </div>
@@ -525,17 +520,17 @@ const normalizedType = computed(() => (client.value ? normalizeClientType(client
       </div>
 
       <NModal v-model:show="rotateVisible" :mask-closable="!rotating" :close-on-esc="!rotating">
-        <div class="rotate-dialog" role="dialog" aria-modal="true" aria-label="轮换客户端密钥">
-          <h3>轮换客户端密钥</h3>
+        <div class="rotate-dialog" role="dialog" aria-modal="true" aria-label="轮换密钥">
+          <h3>轮换密钥</h3>
           <p class="rotate-target">
-            目标应用：<strong>{{ client.displayName }}</strong>
+            <strong>{{ client.displayName }}</strong>
             <span class="mono muted">{{ client.clientId }}</span>
           </p>
           <NAlert type="warning" :show-icon="false">
-            轮换后旧 Secret 立即失效，使用该凭据的集成必须同步更新，否则授权请求将全部失败。
+            旧密钥立即失效，请及时更新集成
           </NAlert>
           <div class="secret-input-row">
-            <NInput v-model:value="rotateSecret" :type="rotateVisibleSecret ? 'text' : 'password'" placeholder="输入或生成新的密钥" />
+            <NInput v-model:value="rotateSecret" :type="rotateVisibleSecret ? 'text' : 'password'" placeholder="输入或生成" />
             <NButton @click="rotateVisibleSecret = !rotateVisibleSecret">{{ rotateVisibleSecret ? '隐藏' : '显示' }}</NButton>
             <NButton @click="genRotateSecret">生成</NButton>
           </div>

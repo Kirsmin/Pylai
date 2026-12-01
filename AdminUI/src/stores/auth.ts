@@ -42,6 +42,7 @@ export const useAuthStore = defineStore('admin-auth', () => {
   const mfaWebAuthnCount = ref(0)
   const mfaStepUpSatisfied = ref(false)
   const mfaWebAuthnCredentials = ref<MfaWebAuthnCredential[]>([])
+  const mfaCredentialsError = ref(false)
 
   const isAuthenticated = computed(() => user.value !== null)
   const firstCapability = computed(() => capabilities.value[0] ?? null)
@@ -56,12 +57,13 @@ export const useAuthStore = defineStore('admin-auth', () => {
     return capabilities.value.find((c) => c.key === key) ?? null
   }
 
-  function startLogin() {
+  function startLogin(returnPath = '/') {
     if (starting.value) return
     starting.value = true
     loginError.value = ''
+    const path = returnPath.startsWith('/') && !returnPath.startsWith('//') ? returnPath : '/'
     const url = new URL(`${API_BASE}/api/admin/bff/login`, window.location.origin)
-    url.searchParams.set('returnUrl', '/admin/')
+    url.searchParams.set('returnUrl', `/admin${path}`)
     window.location.assign(url.toString())
   }
 
@@ -185,11 +187,11 @@ export const useAuthStore = defineStore('admin-auth', () => {
       const data = await parseApiResponse<{ success: boolean; transactionId: string; methods: string[] }>(
         await userCsrfFetch('/api/auth/mfa/step-up', { method: 'POST' })
       )
-      if (!data?.transactionId) throw new ApiError('无法开始 MFA 验证', 403, 'mfa_invalid')
+      if (!data?.transactionId) throw new ApiError('无法开始验证', 403, 'mfa_invalid')
       stepUpTicket.value = { transactionId: data.transactionId, methods: data.methods || [] }
       stepUpVisible.value = true
     } catch (err) {
-      stepUpError.value = err instanceof Error ? err.message : '无法开始 MFA 验证'
+      stepUpError.value = err instanceof Error ? err.message : '无法开始验证'
       stepUpReject?.(err)
     } finally {
       stepUpBusy.value = false
@@ -210,7 +212,7 @@ export const useAuthStore = defineStore('admin-auth', () => {
       mfaStepUpSatisfied.value = true
       stepUpResolve?.()
     } catch (err) {
-      stepUpError.value = err instanceof Error ? err.message : 'MFA 验证失败，请重试'
+      stepUpError.value = err instanceof Error ? err.message : '验证失败，请重试'
     } finally {
       stepUpBusy.value = false
     }
@@ -234,7 +236,7 @@ export const useAuthStore = defineStore('admin-auth', () => {
       mfaStepUpSatisfied.value = true
       stepUpResolve?.()
     } catch (err) {
-      stepUpError.value = err instanceof DOMException ? formatWebAuthnError(err) : (err instanceof Error ? err.message : 'Passkey 验证失败，请重试')
+      stepUpError.value = err instanceof DOMException ? formatWebAuthnError(err) : (err instanceof Error ? err.message : '验证失败，请重试')
     } finally {
       stepUpBusy.value = false
     }
@@ -278,8 +280,9 @@ export const useAuthStore = defineStore('admin-auth', () => {
       )
       mfaWebAuthnCredentials.value = data?.credentials ?? []
       mfaWebAuthnCount.value = mfaWebAuthnCredentials.value.length
+      mfaCredentialsError.value = false
     } catch {
-      mfaWebAuthnCredentials.value = []
+      mfaCredentialsError.value = true
     }
   }
 
@@ -339,7 +342,7 @@ export const useAuthStore = defineStore('admin-auth', () => {
         window.history.replaceState({}, '', clean.toString())
       }
     } catch (err) {
-      loginError.value = err instanceof Error ? err.message : '初始化登录状态失败'
+      loginError.value = err instanceof Error ? err.message : '加载失败'
       user.value = null
       capabilities.value = []
       adminAccess.value = false
@@ -384,6 +387,7 @@ export const useAuthStore = defineStore('admin-auth', () => {
     mfaWebAuthnCount,
     mfaStepUpSatisfied,
     mfaWebAuthnCredentials,
+    mfaCredentialsError,
     loadMfaStatus,
     loadMfaCredentials,
     deleteMfaWebAuthnCredential,

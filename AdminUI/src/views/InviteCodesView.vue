@@ -122,10 +122,10 @@ async function confirmPolicy() {
     // 不只更新本地状态：重新读取后端 capability，确保显示服务端真实值
     await authStore.refreshCapabilities()
     if (authStore.inviteCodeRequired !== policyDraft.value) {
-      message.warning('设置请求已完成，但后端返回的当前值不同，请检查服务端运行时配置')
+      message.warning('设置未生效，请重试')
       return
     }
-    message.success(policyDraft.value ? '已开启：注册必须使用邀请码' : '已关闭：注册可跳过邀请码')
+    message.success(policyDraft.value ? '已开启' : '已关闭')
     policyVisible.value = false
   } catch (err) {
     await authStore.refreshCapabilities().catch(() => false)
@@ -253,7 +253,7 @@ void load()
 
 <template>
   <section class="admin-page">
-    <PageHeader title="邀请码" :subtitle="cap?.description">
+    <PageHeader title="邀请码">
       <template #actions>
         <NButton quaternary :loading="refreshing" @click="reload">刷新</NButton>
         <NButton v-if="endpointAllowed('POST','/api/admin/invite-codes')" type="primary" @click="openCreate">创建邀请码</NButton>
@@ -262,15 +262,13 @@ void load()
 
     <div class="admin-panel registration-policy">
       <div class="policy-copy">
-        <strong>注册访问策略</strong>
-        <span>开启后，新用户注册流程必须提供有效邀请码。该值直接读取后端当前运行时配置。</span>
-        <small>服务重启后的初始值仍由服务端配置文件决定；AdminUI 不写入后端配置文件。</small>
+        <strong>注册邀请码</strong>
       </div>
       <div class="policy-control">
         <span :class="['policy-state', { enabled: authStore.inviteCodeRequired }]">
-          {{ authStore.inviteCodeRequired ? '必须邀请码' : '邀请码可选' }}
+          {{ authStore.inviteCodeRequired ? '必需' : '可选' }}
         </span>
-        <NButton size="small" @click="openPolicy">更改策略</NButton>
+        <NButton size="small" @click="openPolicy">更改</NButton>
       </div>
     </div>
 
@@ -278,10 +276,10 @@ void load()
       <div class="invite-filter-grid">
         <div class="admin-filter-field">
           <label>搜索</label>
-          <NInput v-model:value="qInput" placeholder="按前缀搜索，如 Ab3" clearable @keyup.enter="search" />
+          <NInput v-model:value="qInput" placeholder="搜索前缀" clearable @keyup.enter="search" />
         </div>
         <div class="admin-filter-field">
-          <label>目标用户组</label>
+          <label>用户组</label>
           <NSelect
             :value="filters.group"
             placeholder="全部用户组"
@@ -308,22 +306,19 @@ void load()
     </FilterPanel>
 
     <div v-if="state === 'ready'" class="admin-context-strip">
-      <span>当前条件下共 <strong>{{ total }}</strong> 个邀请码</span>
-      <span class="muted">完整邀请码只在创建成功时展示一次。</span>
+      <span>共 <strong>{{ total }}</strong> 个</span>
     </div>
 
     <div class="admin-table-wrap">
-      <StateBlock v-if="state === 'loading'" state="loading" loading-text="正在加载邀请码…" />
+      <StateBlock v-if="state === 'loading'" state="loading" />
       <StateBlock
         v-else-if="state === 'forbidden'"
         state="forbidden"
-        forbidden-text="没有权限查看邀请码"
-        description="邀请码管理仅对 max 用户组开放。"
+        forbidden-text="无权限查看"
       />
       <StateBlock
         v-else-if="state === 'error'"
         state="error"
-        error-text="邀请码列表加载失败"
         :description="errorText"
         retryable
         @retry="reload"
@@ -332,11 +327,10 @@ void load()
         v-else-if="state === 'empty'"
         state="empty"
         empty-text="没有符合条件的邀请码"
-        description="试试调整搜索关键词或筛选条件。"
       />
       <template v-else>
         <NAlert v-if="errorText" type="error" class="list-error-banner">
-          刷新失败：{{ errorText }}（已保留旧数据）
+          刷新失败：{{ errorText }}
           <NButton size="tiny" quaternary @click="reload">重试</NButton>
         </NAlert>
         <table class="admin-table invite-table">
@@ -370,7 +364,7 @@ void load()
                     @positive-click="revoke(c.id)"
                   >
                     <template #trigger><NButton size="tiny" quaternary type="error">撤销</NButton></template>
-                    <span style="white-space:nowrap">撤销 {{ c.prefix }}...？撤销需 MFA 验证。</span>
+                    <span style="white-space:nowrap">撤销 {{ c.prefix }}...？</span>
                   </NPopconfirm>
                 </div>
               </td>
@@ -396,7 +390,7 @@ void load()
                 @positive-click="revoke(c.id)"
               >
                 <template #trigger><NButton size="small" quaternary type="error">撤销</NButton></template>
-                <span style="white-space:nowrap">撤销 {{ c.prefix }}...？撤销需 MFA 验证。</span>
+                <span style="white-space:nowrap">撤销 {{ c.prefix }}...？</span>
               </NPopconfirm>
             </div>
           </div>
@@ -406,30 +400,28 @@ void load()
       </template>
     </div>
 
-    <!-- 更改注册策略：显示 当前值 → 新值 + 影响说明；确认需 MFA Step-up（后端强制） -->
-    <NModal v-model:show="policyVisible" preset="card" style="width:min(calc(100vw - 24px),520px)" title="更改注册策略">
+    <NModal v-model:show="policyVisible" preset="card" style="width:min(calc(100vw - 24px),520px)" title="注册邀请码">
       <div class="admin-form-stack">
         <div class="policy-diff">
           <div class="policy-diff-row">
-            <span class="policy-diff-label">当前值</span>
-            <strong>{{ authStore.inviteCodeRequired ? '必须邀请码' : '邀请码可选' }}</strong>
+            <span class="policy-diff-label">当前</span>
+            <strong>{{ authStore.inviteCodeRequired ? '必需' : '可选' }}</strong>
           </div>
           <div class="policy-diff-row">
-            <span class="policy-diff-label">新值</span>
-            <strong :class="{ 'policy-new-enabled': policyDraft }">{{ policyDraft ? '必须邀请码' : '邀请码可选' }}</strong>
+            <span class="policy-diff-label">改为</span>
+            <strong :class="{ 'policy-new-enabled': policyDraft }">{{ policyDraft ? '必需' : '可选' }}</strong>
           </div>
         </div>
         <NRadioGroup v-model:value="policyDraft" style="display:flex;flex-direction:column;gap:12px;">
           <NRadio :value="true">
-            <div><strong>必须邀请码</strong></div>
-            <div class="muted small">新用户注册必须提供有效邀请码；注册流程的「跳过」入口将被拒绝。已注册用户不受影响。</div>
+            <div><strong>必需</strong></div>
+            <div class="muted small">注册必须提供有效邀请码</div>
           </NRadio>
           <NRadio :value="false">
-            <div><strong>邀请码可选</strong></div>
-            <div class="muted small">新用户注册可跳过邀请码步骤直接完成；已发放的邀请码仍然有效，可用于提权。</div>
+            <div><strong>可选</strong></div>
+            <div class="muted small">注册可跳过邀请码</div>
           </NRadio>
         </NRadioGroup>
-        <NAlert type="warning" :show-icon="false">确认后需要完成 MFA Step-up 验证（TOTP / Passkey）；验证通过后策略立即生效。</NAlert>
         <div class="modal-actions">
           <NButton quaternary :disabled="policySaving" @click="policyVisible = false">取消</NButton>
           <NButton
@@ -450,7 +442,7 @@ void load()
         <label class="admin-field">
           <span class="admin-field-label">用户组</span>
           <NSelect v-model:value="form.group" :options="groupOptions" :disabled="editingId !== null" />
-          <span v-if="editingId !== null" class="field-hint">用户组创建后不可修改。</span>
+          <span v-if="editingId !== null" class="field-hint">创建后不可修改</span>
         </label>
         <label class="admin-field">
           <span class="admin-field-label">最大核销次数</span>
@@ -462,17 +454,16 @@ void load()
             :disabled="isHighPrivilegeGroup"
             style="width:100%"
           />
-          <span v-if="isHighPrivilegeGroup" class="field-hint">高权限邀请码仅允许核销 1 次（服务端强制）。</span>
+          <span v-if="isHighPrivilegeGroup" class="field-hint">admin / max 组仅限 1 次</span>
         </label>
         <label v-if="editingId===null" class="admin-field">
           <span class="admin-field-label">有效期（小时）</span>
           <NInputNumber v-model:value="form.lifetimeHours" :min="1" :precision="0" style="width:100%" />
-          <span class="field-hint">例如 168 小时为 7 天。</span>
         </label>
         <label v-else class="admin-field">
           <span class="admin-field-label">到期时间</span>
           <NDatePicker v-model:value="editExpiresTs" type="datetime" style="width:100%" clearable />
-          <span class="field-hint">必须晚于当前时间；修改后立即生效。</span>
+          <span class="field-hint">须晚于当前时间</span>
         </label>
         <div class="modal-actions">
           <NButton quaternary @click="editorVisible = false">取消</NButton>
@@ -492,7 +483,7 @@ void load()
       :close-on-esc="false"
     >
       <div v-if="createdCode" class="created-code-box">
-        <NAlert type="warning" :show-icon="false">完整邀请码只展示这一次，误关后无法恢复，请立即安全保存。</NAlert>
+        <NAlert type="warning" :show-icon="false">仅展示一次，请立即保存</NAlert>
         <div class="created-code-row">
           <code class="mono created-code-value">{{ createdCode.code }}</code>
           <NButton size="small" quaternary @click="copyCreatedCode">复制</NButton>
@@ -500,7 +491,7 @@ void load()
         <div class="muted small">
           用户组 {{ createdCode.group }} · 最大核销 {{ createdCode.maxRedemptions }} 次 · 到期 <DateTimeText :value="createdCode.expiresAt" />
         </div>
-        <NCheckbox v-model:checked="createdSaved">我已安全保存该邀请码</NCheckbox>
+        <NCheckbox v-model:checked="createdSaved">我已保存</NCheckbox>
         <div class="modal-actions">
           <NButton type="primary" :disabled="!createdSaved" @click="finishCreated">完成</NButton>
         </div>
@@ -509,7 +500,7 @@ void load()
 
     <!-- 详情 -->
     <NModal v-model:show="detailVisible" preset="card" style="width:min(92%,600px)" title="邀请码详情">
-      <LoadingBars v-if="detailLoading" compact label="正在加载详情…" />
+      <LoadingBars v-if="detailLoading" compact />
       <template v-else-if="detail">
         <dl class="admin-detail-grid">
           <div><dt>邀请码</dt><dd class="mono">{{ detail.prefix }}...</dd></div>
@@ -555,8 +546,8 @@ void load()
 .invite-filter-grid { display: grid; grid-template-columns: minmax(220px, 2fr) minmax(150px, .8fr) minmax(150px, .8fr); gap: 10px 12px; align-items: end; }
 .invite-status-cell { display: flex; flex-direction: column; gap: 2px; }
 .invite-usage-cell { display: flex; align-items: center; gap: 8px; min-width: 170px; }
-.invite-progress-track { flex: 1; height: 5px; overflow: hidden; border-radius: 999px; background: var(--surface-active); }
-.invite-progress-value { height: 100%; border-radius: inherit; background: var(--success); }
+.invite-progress-track { flex: 1; height: 5px; overflow: hidden; background: var(--surface-active); }
+.invite-progress-value { height: 100%; background: var(--success); transition: width var(--duration-base) var(--easing-standard); }
 .invite-row-actions { display: inline-flex; gap: 4px; }
 .list-error-banner { margin-bottom: 10px; }
 .created-code-box { display: flex; flex-direction: column; gap: 12px; }

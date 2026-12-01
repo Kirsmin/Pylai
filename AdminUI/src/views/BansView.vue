@@ -34,7 +34,7 @@ const typeOptions = [
   { label: '登录失败', value: 'login' },
   { label: '邀请码', value: 'invite' },
   { label: '邮箱验证', value: 'email' },
-  { label: '管理 API', value: 'admin' },
+  { label: '管理端', value: 'admin' },
   { label: '敏感确认', value: 'confirm' }
 ]
 const currentTypeOptions = computed(() => (tab.value === 'active' ? typeOptions : typeOptions.filter((i) => i.value !== 'confirm')))
@@ -95,7 +95,7 @@ function unbanStatusTone(status: string): 'success' | 'neutral' | 'danger' {
 }
 function unbanStatusLabel(status: string): string {
   if (status === 'unbanned') return '已解封'
-  if (status === 'not-banned') return '未在封禁中'
+  if (status === 'not-banned') return '未封禁'
   return '解封失败'
 }
 const unbanTypeLabel = (type: string) => typeOptions.find((o) => o.value === type)?.label ?? type
@@ -133,13 +133,13 @@ function unbanById(ban: AdminBanInfo) {
 function dialogConfirm(banId: string, target: string) {
   dialog.warning({
     title: '解除封禁',
-    content: `确定解除 ${target} 的封禁吗？该来源将立即恢复访问能力。`,
+    content: `解除 ${target} 的封禁？`,
     positiveText: '解封',
     negativeText: '取消',
     onPositiveClick: async () => {
       try {
         await authStore.request(`/api/admin/bans/${encodeURIComponent(banId)}`, { method: 'DELETE' })
-        message.success('封禁已解除')
+        message.success('已解封')
         await reload()
       } catch (err) {
         message.error(err instanceof Error ? err.message : '解封失败')
@@ -151,7 +151,7 @@ function dialogConfirm(banId: string, target: string) {
 
 <template>
   <section class="admin-page">
-    <PageHeader title="封禁管理" :subtitle="cap?.description || '查看当前封禁、历史记录并解封。'">
+    <PageHeader title="封禁">
       <template #actions>
         <NButton quaternary :loading="refreshing" @click="reload">刷新</NButton>
         <NButton v-if="endpointAllowed('DELETE', '/api/admin/bans/ip/{ip}')" type="primary" @click="openUnbanByIp">按 IP 解封</NButton>
@@ -161,14 +161,14 @@ function dialogConfirm(banId: string, target: string) {
     <div class="admin-filter-panel">
       <div class="ban-filter-grid">
         <div class="admin-filter-field">
-          <label>记录范围</label>
+          <label>范围</label>
           <div class="segmented ban-tabs">
-            <button type="button" :class="{ active: tab === 'active' }" @click="tab = 'active'">当前封禁</button>
-            <button type="button" :class="{ active: tab === 'history' }" @click="tab = 'history'">封禁历史</button>
+            <button type="button" :class="{ active: tab === 'active' }" @click="tab = 'active'">当前</button>
+            <button type="button" :class="{ active: tab === 'history' }" @click="tab = 'history'">历史</button>
           </div>
         </div>
         <div class="admin-filter-field">
-          <label>封禁来源</label>
+          <label>来源</label>
           <NSelect
             :value="filters.type"
             placeholder="全部类型"
@@ -181,17 +181,15 @@ function dialogConfirm(banId: string, target: string) {
     </div>
 
     <div class="ban-list-wrap">
-      <StateBlock v-if="state === 'loading'" state="loading" loading-text="正在加载封禁记录…" />
+      <StateBlock v-if="state === 'loading'" state="loading" />
       <StateBlock
         v-else-if="state === 'forbidden'"
         state="forbidden"
-        forbidden-text="没有权限查看封禁记录"
-        description="该能力仅对 max 用户组开放。"
+        forbidden-text="无权限查看"
       />
       <StateBlock
         v-else-if="state === 'error'"
         state="error"
-        error-text="封禁记录加载失败"
         :description="errorText"
         retryable
         @retry="reload"
@@ -200,7 +198,6 @@ function dialogConfirm(banId: string, target: string) {
         v-else-if="state === 'empty'"
         state="empty"
         empty-text="没有封禁记录"
-        description="当前筛选条件下无任何封禁。"
       />
       <template v-else>
         <div v-if="tab === 'active'" class="ban-list">
@@ -251,11 +248,11 @@ function dialogConfirm(banId: string, target: string) {
       <div class="admin-form-stack">
         <label class="admin-field">
           <span class="admin-field-label">IP 地址</span>
-          <NInput v-model:value="unbanIp" class="mono" placeholder="例如 203.0.113.10" @keyup.enter="unbanByIp" />
+          <NInput v-model:value="unbanIp" class="mono" placeholder="203.0.113.10" @keyup.enter="unbanByIp" />
         </label>
         <label class="admin-field">
-          <span class="admin-field-label">封禁来源</span>
-          <NSelect v-model:value="unbanIpType" :options="typeOptions.filter((o) => o.value !== 'confirm')" clearable placeholder="留空则尝试全部 IP 封禁类型" />
+          <span class="admin-field-label">来源</span>
+          <NSelect v-model:value="unbanIpType" :options="typeOptions.filter((o) => o.value !== 'confirm')" clearable placeholder="全部类型" />
         </label>
 
         <div v-if="unbanResults" class="unban-results">
@@ -267,7 +264,7 @@ function dialogConfirm(banId: string, target: string) {
 
         <div class="modal-actions">
           <NButton quaternary @click="ipVisible = false">关闭</NButton>
-          <NButton type="primary" :loading="unbanning" :disabled="!unbanIp.trim()" @click="unbanByIp">执行解封</NButton>
+          <NButton type="primary" :loading="unbanning" :disabled="!unbanIp.trim()" @click="unbanByIp">解封</NButton>
         </div>
       </div>
     </NModal>

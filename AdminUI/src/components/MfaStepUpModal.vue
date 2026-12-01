@@ -19,37 +19,36 @@ function allowOtpDigit(value: string) {
     :show="authStore.stepUpVisible"
     preset="card"
     style="width: min(calc(100vw - 24px), 440px);"
-    title="敏感操作需要 MFA 验证"
+    title="二次验证"
     :mask-closable="false"
     :close-on-esc="false"
   >
     <div class="admin-form-stack">
-      <p class="muted mfa-copy">此操作会修改高权限数据。完成第二因素验证后，将自动继续原操作。</p>
+      <p class="muted mfa-copy">验证后自动继续原操作</p>
 
       <template v-if="methods.includes('totp')">
         <div class="admin-field">
-          <span class="admin-field-label">TOTP 验证码</span>
+          <span class="admin-field-label">验证码</span>
           <NInputOtp
             v-model:value="otpValue"
             :length="6"
             :allow-input="allowOtpDigit"
             size="large"
             block
-            aria-label="六位 TOTP 验证码"
+            aria-label="验证码"
           />
-          <span class="field-hint">支持直接粘贴认证器中的 6 位验证码。</span>
         </div>
         <NButton type="primary" :loading="authStore.stepUpBusy" :disabled="authStore.stepUpCode.length !== 6" @click="authStore.verifyStepUpTotp()">
-          验证 TOTP
+          验证
         </NButton>
       </template>
 
       <NButton v-if="methods.includes('webauthn')" type="primary" secondary :loading="authStore.stepUpBusy" @click="authStore.verifyStepUpWebAuthn()">
-        使用 Passkey 验证
+        Passkey 验证
       </NButton>
 
       <p v-if="authStore.stepUpError" class="error-msg">{{ authStore.stepUpError }}</p>
-      <NButton quaternary :disabled="authStore.stepUpBusy" @click="authStore.cancelMfaStepUp()">取消操作</NButton>
+      <NButton quaternary :disabled="authStore.stepUpBusy" @click="authStore.cancelMfaStepUp()">取消</NButton>
     </div>
   </NModal>
 </template>

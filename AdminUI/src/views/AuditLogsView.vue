@@ -38,7 +38,7 @@ const eventTypeOptions = computed(() => {
   const groupNames: Record<string, string> = {
     auth: '认证与账户',
     registration: '注册与邀请码',
-    oauth: 'OAuth2 / OIDC',
+    oauth: '应用授权',
     admin: '管理与安全'
   }
   for (const item of eventTypes.value) {
@@ -47,7 +47,7 @@ const eventTypeOptions = computed(() => {
       group = { type: 'group', label: groupNames[item.group] || item.group, key: item.group, children: [] }
       groups[item.group] = group
     }
-    group.children.push({ label: `${item.label} · ${item.value}`, value: item.value })
+    group.children.push({ label: item.label, value: item.value })
   }
   return Object.values(groups)
 })
@@ -188,7 +188,7 @@ onMounted(() => {
 
 <template>
   <section class="admin-page">
-    <PageHeader title="审计日志" :subtitle="cap?.description || '检索认证、管理、OAuth2 与安全事件。'">
+    <PageHeader title="审计">
       <template #actions>
         <NButton quaternary :loading="refreshing" @click="reload">刷新</NButton>
       </template>
@@ -213,7 +213,7 @@ onMounted(() => {
         </div>
         <div class="admin-filter-field">
           <label>IP 地址</label>
-          <NInput v-model:value="ipInput" clearable placeholder="例如 203.0.113.10" @keyup.enter="search" />
+          <NInput v-model:value="ipInput" clearable placeholder="203.0.113.10" @keyup.enter="search" />
         </div>
         <div class="admin-filter-field">
           <label>结果</label>
@@ -237,17 +237,15 @@ onMounted(() => {
     </FilterPanel>
 
     <div class="admin-table-wrap">
-      <StateBlock v-if="state === 'loading'" state="loading" loading-text="正在加载审计日志…" />
+      <StateBlock v-if="state === 'loading'" state="loading" />
       <StateBlock
         v-else-if="state === 'forbidden'"
         state="forbidden"
-        forbidden-text="没有权限查看审计日志"
-        description="该能力仅对 max 用户组开放。"
+        forbidden-text="无权限查看"
       />
       <StateBlock
         v-else-if="state === 'error'"
         state="error"
-        error-text="审计日志加载失败"
         :description="errorText"
         retryable
         @retry="reload"
@@ -255,12 +253,11 @@ onMounted(() => {
       <StateBlock
         v-else-if="state === 'empty'"
         state="empty"
-        empty-text="当前筛选条件下没有审计记录"
-        description="试试调整筛选条件或时间范围。"
+        empty-text="没有符合条件的记录"
       />
       <template v-else>
         <NAlert v-if="errorText" type="error" class="list-error-banner">
-          刷新失败：{{ errorText }}（已保留旧数据）
+          刷新失败：{{ errorText }}
           <NButton size="tiny" quaternary @click="reload">重试</NButton>
         </NAlert>
 
@@ -292,7 +289,7 @@ onMounted(() => {
               </td>
               <td>
                 <div class="audit-subject">
-                  <span>{{ log.userEmail || '系统 / 匿名' }}</span>
+                  <span>{{ log.userEmail || '系统' }}</span>
                   <span v-if="log.userId" class="mono small muted">{{ log.userId }}</span>
                 </div>
               </td>
@@ -316,7 +313,7 @@ onMounted(() => {
               <AppBadge :tone="eventTone(log.eventType)">{{ eventLabel(log.eventType) }}</AppBadge>
               <AppBadge :tone="log.success ? 'success' : 'danger'">{{ log.success ? '成功' : '失败' }}</AppBadge>
             </div>
-            <span class="small">{{ log.userEmail || '系统 / 匿名' }} · {{ log.ipAddress || '—' }}</span>
+            <span class="small">{{ log.userEmail || '系统' }} · {{ log.ipAddress || '—' }}</span>
             <span class="small mono muted">{{ [log.method, log.endpoint].filter(Boolean).join(' ') || '—' }}</span>
             <span class="small muted"><DateTimeText :value="log.timestamp" /></span>
           </button>
@@ -341,7 +338,7 @@ onMounted(() => {
             <div>
               <dt>主体</dt>
               <dd>
-                {{ current.userEmail || '系统 / 匿名' }}
+                {{ current.userEmail || '系统' }}
                 <span v-if="current.userId" class="mono muted">（{{ current.userId }}）</span>
               </dd>
             </div>
@@ -352,8 +349,8 @@ onMounted(() => {
           </dl>
 
           <div class="drawer-quick">
-            <NButton size="small" secondary :disabled="!current.userEmail && !current.userId" @click="filterByUser">按此用户筛选</NButton>
-            <NButton size="small" secondary :disabled="!current.ipAddress" @click="filterByIp">按此 IP 筛选</NButton>
+            <NButton size="small" secondary :disabled="!current.userEmail && !current.userId" @click="filterByUser">筛选此用户</NButton>
+            <NButton size="small" secondary :disabled="!current.ipAddress" @click="filterByIp">筛选此 IP</NButton>
           </div>
 
           <div class="drawer-details">
@@ -365,7 +362,7 @@ onMounted(() => {
               </NButton>
             </div>
             <pre v-if="formattedDetails" class="details-pre">{{ formattedDetails }}</pre>
-            <p v-else class="muted small">无附加详情</p>
+            <p v-else class="muted small">无详情</p>
           </div>
         </div>
       </NDrawerContent>

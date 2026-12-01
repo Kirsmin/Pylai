@@ -24,7 +24,7 @@ export function isWebAuthnAvailable(): boolean {
 
 export function assertWebAuthnAvailable(): void {
   if (!isWebAuthnAvailable()) {
-    throw new Error('当前浏览器环境不支持 WebAuthn / Passkey。请使用 HTTPS 或 localhost 访问，或改用 TOTP 验证。')
+    throw new Error('当前环境不支持 Passkey')
   }
 }
 
@@ -32,15 +32,15 @@ export function formatWebAuthnError(err: unknown): string {
   const name = err instanceof DOMException ? err.name : ''
   switch (name) {
     case 'NotAllowedError':
-      return '操作已取消或超时，请重试。'
+      return '已取消或超时'
     case 'InvalidStateError':
-      return '当前设备可能已经注册过相同 Passkey，请检查凭据列表。'
+      return '该 Passkey 已注册'
     case 'SecurityError':
-      return '当前安全上下文或域名不符合 WebAuthn 要求。'
+      return '域名或环境不符合要求'
     case 'UnknownError':
-      return '系统凭据管理器暂时不可用，请稍后重试或从系统设置中移除旧 Passkey。'
+      return '凭据管理器不可用，请稍后重试'
     default:
-      return 'Passkey 操作失败，请重试。'
+      return '操作失败，请重试'
   }
 }
 
@@ -55,7 +55,7 @@ export async function getAssertion(options: any) {
     }))
   }
   const credential = await navigator.credentials.get({ publicKey }) as PublicKeyCredential | null
-  if (!credential) throw new Error('未完成 Passkey 验证')
+  if (!credential) throw new Error('未完成验证')
   const response = credential.response as AuthenticatorAssertionResponse
   return {
     id: credential.id,
@@ -83,7 +83,7 @@ export async function createCredential(options: any) {
     }))
   }
   const credential = await navigator.credentials.create({ publicKey }) as PublicKeyCredential | null
-  if (!credential) throw new Error('未完成 Passkey 注册')
+  if (!credential) throw new Error('未完成注册')
   const response = credential.response as AuthenticatorAttestationResponse
   return {
     id: credential.id,

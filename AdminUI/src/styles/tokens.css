@@ -1,21 +1,20 @@
-/* Pylai Admin 2.0 — 设计令牌（Design Tokens）
-   唯一事实来源：颜色 / 间距 / 圆角 / 阴影 / 动效 / 字号 / 布局尺寸。
-   风格：简约技术感，绿为主色，小圆角、细线框。 */
-
 :root {
-  /* ── 颜色 · 浅色 ─────────────────────────────── */
-  --bg: #edf1ee;
-  --surface: #ffffff;
-  --surface-subtle: #f4f7f5;
-  --text: #17211c;
-  --text-secondary: #4c5a52;
-  --text-tertiary: #5d6b62;
-  --border: #d6ded8;
-  --accent: #0a7f5b;
-  --danger: #b83a3e;
-  --warning: #96650d;
+  color-scheme: light dark;
 
-  /* ── 间距体系（4 的倍数） ──────────────────────── */
+  --bg: #f2f3f2;
+  --surface: #ffffff;
+  --surface-subtle: #f5f6f5;
+  --text: #17191b;
+  --text-secondary: #4b5054;
+  --text-tertiary: #6e7478;
+  --border: #d9dcda;
+  --accent: #0e7490;
+  --accent-graph: #06b6d4;
+  --danger: #bf3f3e;
+  --warning: #96650d;
+  --ink: #17191b;
+  --ink-contrast: #ffffff;
+
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -23,60 +22,64 @@
   --space-6: 24px;
   --space-8: 32px;
 
-  /* ── 圆角（小圆角） ────────────────────────────── */
-  --radius-sm: 2px;
-  --radius-md: 2px;
-  --radius-lg: 4px;
+  --radius-sm: 0px;
+  --radius-md: 0px;
+  --radius-lg: 0px;
+  --cut: 10px;
+  --cut-sm: 6px;
 
-  /* ── 阴影（仅用于弹层，不用于卡片） ──────────────── */
-  --shadow-popover: 0 8px 24px rgba(18, 28, 22, 0.14);
-  --shadow-modal: 0 18px 44px rgba(18, 28, 22, 0.2);
+  --shadow-popover: 0 6px 20px rgba(16, 18, 20, 0.12);
+  --shadow-modal: 0 14px 38px rgba(16, 18, 20, 0.18);
 
-  /* ── 动效（120–180ms） ────────────────────────── */
-  --duration-fast: 120ms;
-  --duration-base: 160ms;
-  --duration-slow: 180ms;
+  --duration-fast: 100ms;
+  --duration-base: 140ms;
+  --duration-slow: 160ms;
   --easing-standard: cubic-bezier(0.2, 0, 0, 1);
 
-  /* ── 字号 / 行高 ─────────────────────────────── */
-  --font-size-title: 24px;
-  --line-height-title: 32px;
-  --font-size-section: 16px;
-  --line-height-section: 24px;
+  --font-size-display: 30px;
+  --line-height-display: 36px;
+  --font-size-title: 22px;
+  --line-height-title: 28px;
+  --font-size-section: 15px;
+  --line-height-section: 22px;
   --font-size-body: 14px;
   --line-height-body: 22px;
   --font-size-caption: 12px;
   --line-height-caption: 18px;
   --font-size-table: 13px;
   --line-height-table: 20px;
+  --font-size-micro: 10px;
 
-  /* ── 布局尺寸 ────────────────────────────────── */
-  --sidebar-width: 232px;
-  --sidebar-width-collapsed: 64px;
-  --header-height: 56px;
-  --content-max-width: 1360px;
-  --content-padding: 28px;
+  --sidebar-width: 200px;
+  --sidebar-width-collapsed: 56px;
+  --header-height: 52px;
+  --tabbar-height: 56px;
+  --content-max-width: 1280px;
+  --content-padding: 24px;
 }
 
-.dark {
-  color-scheme: dark;
-  /* ── 颜色 · 深色 ─────────────────────────────── */
-  --bg: #101513;
-  --surface: #171d1a;
-  --surface-subtle: #131816;
-  --text: #e4ebe7;
-  --text-secondary: #a4b3ab;
-  --text-tertiary: #8b9a91;
-  --border: #29332d;
-  --accent: #2fd3a4;
-  --danger: #e87777;
-  --warning: #d9a74d;
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #0e1113;
+    --surface: #15181a;
+    --surface-subtle: #121517;
+    --text: #e6e8e8;
+    --text-secondary: #a8aeb2;
+    --text-tertiary: #80878c;
+    --border: #2a2f33;
+    --accent: #3ec3dc;
+    --accent-graph: #4cc9e0;
+    --danger: #e07070;
+    --warning: #d3a04c;
+    --ink: #e6e8e8;
+    --ink-contrast: #101214;
 
-  --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.46);
-  --shadow-modal: 0 18px 44px rgba(0, 0, 0, 0.6);
+    --shadow-popover: 0 6px 20px rgba(0, 0, 0, 0.44);
+    --shadow-modal: 0 14px 38px rgba(0, 0, 0, 0.58);
+  }
 }
 
-/* 尊重减弱动效偏好 */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

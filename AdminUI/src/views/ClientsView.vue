@@ -107,31 +107,31 @@ interface ClientTemplate {
 const templates: ClientTemplate[] = [
   {
     key: 'web', name: 'Web 应用',
-    description: '服务端渲染或带后端的 Web 应用，可安全保存 Secret。',
+    description: '带后端，可安全保存密钥',
     type: 'Confidential',
     grantTypes: ['authorization_code', 'refresh_token'],
     scopes: ['openid', 'profile:basic', 'profile:mail', 'profile:role', 'offline_access'],
     note: '授权码 + 刷新令牌'
   },
   {
-    key: 'spa', name: '单页应用（SPA）',
-    description: '运行在浏览器内的前端应用，无法安全保存 Secret，需配合 PKCE。',
+    key: 'spa', name: '单页应用',
+    description: '浏览器前端，使用 PKCE',
     type: 'Public',
     grantTypes: ['authorization_code', 'refresh_token'],
     scopes: ['openid', 'profile:basic', 'profile:mail', 'profile:role', 'offline_access'],
-    note: '公开类型 · PKCE'
+    note: '公开 · PKCE'
   },
   {
     key: 'native', name: '原生应用',
-    description: '桌面或移动端应用，使用系统浏览器完成授权，需配合 PKCE。',
+    description: '桌面 / 移动端，使用 PKCE',
     type: 'Public',
     grantTypes: ['authorization_code', 'refresh_token'],
     scopes: ['openid', 'profile:basic', 'profile:role'],
-    note: 'Public · PKCE'
+    note: '公开 · PKCE'
   },
   {
     key: 's2s', name: '服务到服务',
-    description: '后端服务间调用，使用 Client 凭据直接换取访问令牌。',
+    description: '后端服务间调用',
     type: 'Confidential',
     grantTypes: ['client_credentials'],
     scopes: ['profile:role'],
@@ -225,7 +225,7 @@ async function copySecret() {
     await navigator.clipboard.writeText(form.value.clientSecret)
     message.success('客户端密钥已复制')
   } catch {
-    message.warning('无法访问剪贴板，请手动复制')
+    message.warning('复制失败，请手动复制')
   }
 }
 
@@ -233,13 +233,13 @@ function validateIdentity(): boolean {
   const errors = { ...formErrors.value }
   for (const key of ['clientId', 'displayName', 'clientSecret', 'homepageUrl']) delete errors[key]
   const clientId = form.value.clientId.trim()
-  if (!clientId) errors.clientId = '客户端 ID 不能为空'
-  else if (clientId.length > 128) errors.clientId = '客户端 ID 不能超过 128 个字符'
-  if (!form.value.displayName.trim()) errors.displayName = '显示名称不能为空'
+  if (!clientId) errors.clientId = '请输入客户端 ID'
+  else if (clientId.length > 128) errors.clientId = '最长 128 字符'
+  if (!form.value.displayName.trim()) errors.displayName = '请输入显示名称'
   if (form.value.type === 'Confidential' && !form.value.clientSecret.trim()) {
-    errors.clientSecret = '机密类型客户端必须提供客户端密钥'
+    errors.clientSecret = '机密类型需要密钥'
   }
-  if (!isValidHomepage(form.value.homepageUrl)) errors.homepageUrl = '主页地址必须是完整的 http:// 或 https:// URL'
+  if (!isValidHomepage(form.value.homepageUrl)) errors.homepageUrl = '请输入完整的 http(s) 地址'
   formErrors.value = errors
   return !['clientId', 'displayName', 'clientSecret', 'homepageUrl'].some((key) => errors[key])
 }
@@ -249,8 +249,8 @@ function validateCallbacks(): boolean {
   for (const key of ['redirectUris', 'postLogoutRedirectUris']) delete errors[key]
   const invalidRedirect = normalizeValues(form.value.redirectUris).find((uri) => !isValidRedirectUri(uri))
   const invalidLogout = normalizeValues(form.value.postLogoutRedirectUris).find((uri) => !isValidRedirectUri(uri))
-  if (invalidRedirect) errors.redirectUris = `非法回调地址：${invalidRedirect}`
-  if (invalidLogout) errors.postLogoutRedirectUris = `非法退出回调地址：${invalidLogout}`
+  if (invalidRedirect) errors.redirectUris = `回调地址无效：${invalidRedirect}`
+  if (invalidLogout) errors.postLogoutRedirectUris = `退出回调无效：${invalidLogout}`
   formErrors.value = errors
   return !errors.redirectUris && !errors.postLogoutRedirectUris
 }
@@ -262,7 +262,7 @@ function validateGrants(): boolean {
   if (!form.value.scopes.length) errors.scopes = '至少选择一个授权范围'
   if (!form.value.grantTypes.length) errors.grantTypes = '至少选择一种授权流程'
   if (form.value.type === 'Public' && form.value.grantTypes.includes('client_credentials')) {
-    errors.grantTypes = '公开类型客户端不能使用 client_credentials'
+    errors.grantTypes = '公开类型不支持客户端凭据'
   }
   formErrors.value = errors
   return !errors.scopes && !errors.grantTypes
@@ -290,7 +290,7 @@ function removeUri(kind: 'redirect' | 'logout', index: number) {
 async function save() {
   if (!validateIdentity() || !validateCallbacks() || !validateGrants()) {
     createStep.value = !validateIdentity() ? 2 : !validateCallbacks() ? 3 : 3
-    message.error('请修正配置后再创建')
+    message.error('请修正后再创建')
     return
   }
   saving.value = true
@@ -328,7 +328,7 @@ void load()
 
 <template>
   <section class="admin-page">
-    <PageHeader title="OAuth 应用" :subtitle="cap?.description || '管理接入 Pylai 的 OAuth2 / OpenID Connect 应用。'">
+    <PageHeader title="应用">
       <template #actions>
         <NButton quaternary :loading="refreshing" @click="reload">刷新</NButton>
         <NButton v-if="endpointAllowed('POST', '/api/clients')" type="primary" @click="openCreate">新建应用</NButton>
@@ -369,17 +369,15 @@ void load()
     </FilterPanel>
 
     <div class="admin-table-wrap">
-      <StateBlock v-if="state === 'loading'" state="loading" loading-text="正在加载应用列表…" />
+      <StateBlock v-if="state === 'loading'" state="loading" />
       <StateBlock
         v-else-if="state === 'forbidden'"
         state="forbidden"
-        forbidden-text="没有权限查看 OAuth 应用"
-        description="该能力仅对 max 用户组开放。"
+        forbidden-text="无权限查看"
       />
       <StateBlock
         v-else-if="state === 'error'"
         state="error"
-        error-text="应用列表加载失败"
         :description="errorText"
         retryable
         @retry="reload"
@@ -388,11 +386,10 @@ void load()
         v-else-if="state === 'empty'"
         state="empty"
         empty-text="没有符合条件的应用"
-        description="试试调整搜索或筛选条件。"
       />
       <template v-else>
         <NAlert v-if="errorText" type="error" class="list-error-banner">
-          刷新失败：{{ errorText }}（已保留旧数据）
+          刷新失败：{{ errorText }}
           <NButton size="tiny" quaternary @click="reload">重试</NButton>
         </NAlert>
 
@@ -455,9 +452,9 @@ void load()
     </div>
 
     <NModal v-model:show="createVisible" :mask-closable="!saving" :close-on-esc="!saving">
-      <div class="client-wizard" role="dialog" aria-modal="true" aria-label="新建 OAuth 应用">
+      <div class="client-wizard" role="dialog" aria-modal="true" aria-label="新建应用">
         <header class="wizard-header">
-          <h2>新建 OAuth 应用</h2>
+          <h2>新建应用</h2>
           <div class="wizard-steps" aria-label="创建步骤">
             <span v-for="step in ['选择模板', '基本信息', '权限与确认']" :key="step" :class="{ active: createStep === ['选择模板', '基本信息', '权限与确认'].indexOf(step) + 1 }">
               {{ step }}
@@ -486,12 +483,12 @@ void load()
             <div class="form-grid two-col">
               <div class="form-field" :class="{ 'has-error': formErrors.clientId }">
                 <span class="field-label required">客户端 ID</span>
-                <NInput v-model:value="form.clientId" placeholder="例如 console-web" maxlength="128" />
+                <NInput v-model:value="form.clientId" placeholder="console-web" maxlength="128" />
                 <span v-if="formErrors.clientId" class="field-error">{{ formErrors.clientId }}</span>
               </div>
               <div class="form-field" :class="{ 'has-error': formErrors.displayName }">
                 <span class="field-label required">显示名称</span>
-                <NInput v-model:value="form.displayName" placeholder="例如 Console Web" />
+                <NInput v-model:value="form.displayName" placeholder="应用名称" />
                 <span v-if="formErrors.displayName" class="field-error">{{ formErrors.displayName }}</span>
               </div>
             </div>
@@ -507,7 +504,7 @@ void load()
             <div v-if="form.type === 'Confidential'" class="form-field" :class="{ 'has-error': formErrors.clientSecret }">
               <span class="field-label required">客户端密钥</span>
               <div class="secret-input-row">
-                <NInput v-model:value="form.clientSecret" :type="secretVisible ? 'text' : 'password'" placeholder="输入或生成安全密钥" />
+                <NInput v-model:value="form.clientSecret" :type="secretVisible ? 'text' : 'password'" placeholder="输入或生成" />
                 <NButton @click="secretVisible = !secretVisible">{{ secretVisible ? '隐藏' : '显示' }}</NButton>
                 <NButton @click="genSecret">生成</NButton>
                 <NButton :disabled="!form.clientSecret" @click="copySecret">复制</NButton>
@@ -518,7 +515,7 @@ void load()
             <div class="form-grid two-col">
               <div class="form-field" :class="{ 'has-error': formErrors.homepageUrl }">
                 <span class="field-label">主页 URL</span>
-                <NInput v-model:value="form.homepageUrl" placeholder="https:// 开头的应用主页" />
+                <NInput v-model:value="form.homepageUrl" placeholder="https://…" />
                 <span v-if="formErrors.homepageUrl" class="field-error">{{ formErrors.homepageUrl }}</span>
               </div>
               <div class="form-field">
@@ -534,11 +531,11 @@ void load()
               </div>
               <div v-if="form.redirectUris.length" class="uri-editor-list">
                 <div v-for="(_, index) in form.redirectUris" :key="`redirect-${index}`" class="uri-editor-row">
-                  <NInput v-model:value="form.redirectUris[index]" placeholder="https:// 开头的回调地址" />
+                  <NInput v-model:value="form.redirectUris[index]" placeholder="https://…" />
                   <NButton quaternary @click="removeUri('redirect', index)">删除</NButton>
                 </div>
               </div>
-              <span v-if="usesAuthorizationCode && !form.redirectUris.length" class="field-warning">已启用 authorization_code，建议配置回调地址。</span>
+              <span v-if="usesAuthorizationCode && !form.redirectUris.length" class="field-warning">建议配置回调地址</span>
               <span v-if="formErrors.redirectUris" class="field-error">{{ formErrors.redirectUris }}</span>
             </div>
 
@@ -549,7 +546,7 @@ void load()
               </div>
               <div v-if="form.postLogoutRedirectUris.length" class="uri-editor-list">
                 <div v-for="(_, index) in form.postLogoutRedirectUris" :key="`logout-${index}`" class="uri-editor-row">
-                  <NInput v-model:value="form.postLogoutRedirectUris[index]" placeholder="https:// 开头的退出回调地址" />
+                  <NInput v-model:value="form.postLogoutRedirectUris[index]" placeholder="https://…" />
                   <NButton quaternary @click="removeUri('logout', index)">删除</NButton>
                 </div>
               </div>

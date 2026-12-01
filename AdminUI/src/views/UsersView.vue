@@ -116,7 +116,7 @@ void load()
 
 <template>
   <section class="admin-page">
-    <PageHeader title="用户管理" :subtitle="cap?.description">
+    <PageHeader title="用户">
       <template #actions>
         <NButton quaternary :loading="refreshing" @click="reload">刷新</NButton>
       </template>
@@ -156,22 +156,19 @@ void load()
     </FilterPanel>
 
     <div v-if="state === 'ready'" class="admin-context-strip">
-      <span>当前条件下共 <strong>{{ total }}</strong> 个用户</span>
-      <span class="muted">点击行进入详情；封禁、锁定等操作已移至详情页。</span>
+      <span>共 <strong>{{ total }}</strong> 人</span>
     </div>
 
     <div class="admin-table-wrap">
-      <StateBlock v-if="state === 'loading'" state="loading" loading-text="正在加载用户列表…" />
+      <StateBlock v-if="state === 'loading'" state="loading" />
       <StateBlock
         v-else-if="state === 'forbidden'"
         state="forbidden"
-        forbidden-text="没有权限查看用户列表"
-        description="该能力仅对 admin / max 用户组开放。"
+        forbidden-text="无权限查看"
       />
       <StateBlock
         v-else-if="state === 'error'"
         state="error"
-        error-text="用户列表加载失败"
         :description="errorText"
         retryable
         @retry="reload"
@@ -180,11 +177,10 @@ void load()
         v-else-if="state === 'empty'"
         state="empty"
         empty-text="没有符合条件的用户"
-        description="试试调整搜索关键词或筛选条件。"
       />
       <template v-else>
         <NAlert v-if="errorText" type="error" class="list-error-banner">
-          刷新失败：{{ errorText }}（已保留旧数据）
+          刷新失败：{{ errorText }}
           <NButton size="tiny" quaternary @click="reload">重试</NButton>
         </NAlert>
         <table class="admin-table user-table">

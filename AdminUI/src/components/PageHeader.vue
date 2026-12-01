@@ -1,6 +1,5 @@
 <script setup lang="ts">
-/* 全站唯一的页面标题区：24/32 标题 + 一句说明 + 主操作区。
-   顶栏面包屑不再重复标题（AdminLayout）。 */
+/* 页面标题区：标题 + 可选说明 + 主操作区。 */
 defineProps<{
   title: string
   subtitle?: string

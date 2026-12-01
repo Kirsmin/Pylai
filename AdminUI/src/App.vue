@@ -1,81 +1,111 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { darkTheme } from 'naive-ui'
 import type { GlobalThemeOverrides } from 'naive-ui'
 import { useAuthStore } from '@/stores/auth'
-import { useThemeStore } from '@/stores/theme'
+import { useDark } from '@/composables/useDark'
 import { API_BASE } from '@/utils/http'
-import LoginView from '@/views/LoginView.vue'
 import AdminLayout from '@/components/AdminLayout.vue'
 import LoadingBars from '@/components/LoadingBars.vue'
 
 const authStore = useAuthStore()
-const themeStore = useThemeStore()
+const isDark = useDark()
+const route = useRoute()
+const router = useRouter()
+
+watch(
+  () => authStore.isAuthenticated,
+  (authenticated) => {
+    if (authStore.initialized && !authenticated && route.name !== 'login') {
+      void router.replace({ name: 'login' })
+    }
+  }
+)
 
 const themeOverrides = computed<GlobalThemeOverrides>(() => {
-  const dark = themeStore.isDark
-  const primary = dark ? '#2fd3a4' : '#0a7f5b'
-  const primaryHover = dark ? '#4adfb6' : '#0c6f50'
-  const primaryPressed = dark ? '#26bd92' : '#085f43'
+  const dark = isDark.value
+  const ink = dark ? '#e6e8e8' : '#17191b'
+  const inkHover = dark ? '#f2f4f4' : '#2a2d30'
+  const inkPressed = dark ? '#cfd3d3' : '#0f1113'
+  const inkText = dark ? '#101214' : '#ffffff'
+  const accent = dark ? '#3ec3dc' : '#0e7490'
+  const accentHover = dark ? '#5fd0e5' : '#0b5f75'
+  const accentPressed = dark ? '#2fa8bf' : '#094e61'
+  const ring = dark ? 'rgba(62, 195, 220, 0.3)' : 'rgba(14, 116, 144, 0.24)'
 
   return {
     common: {
       fontFamily: 'var(--font-family)',
       fontFamilyMono: 'var(--font-family-mono)',
-      borderRadius: '2px',
-      borderRadiusSmall: '2px',
-      primaryColor: primary,
-      primaryColorHover: primaryHover,
-      primaryColorPressed: primaryPressed,
-      primaryColorSuppl: primary,
-      successColor: dark ? '#2fd3a4' : '#0a7f5b',
-      errorColor: dark ? '#e47171' : '#b83f43',
-      warningColor: dark ? '#d9a74d' : '#99620e',
-      infoColor: dark ? '#729cda' : '#3d69a3',
+      borderRadius: '0px',
+      borderRadiusSmall: '0px',
+      primaryColor: ink,
+      primaryColorHover: inkHover,
+      primaryColorPressed: inkPressed,
+      primaryColorSuppl: ink,
+      successColor: accent,
+      successColorHover: accentHover,
+      successColorPressed: accentPressed,
+      errorColor: dark ? '#e07070' : '#bf3f3e',
+      warningColor: dark ? '#d3a04c' : '#96650d',
+      infoColor: dark ? '#7da2d4' : '#416fae'
     },
-    Card: { borderRadius: '2px' },
-    Modal: { borderRadius: '2px' },
-    Dialog: { borderRadius: '2px' },
     Button: {
-      borderRadiusMedium: '2px',
-      borderRadiusSmall: '2px',
-      borderRadiusTiny: '2px',
+      borderRadiusMedium: '0px',
+      borderRadiusSmall: '0px',
+      borderRadiusTiny: '0px',
+      borderRadiusLarge: '0px',
       fontWeight: '500',
+      textColorPrimary: inkText,
+      textColorHoverPrimary: inkText,
+      textColorPressedPrimary: inkText,
+      textColorFocusPrimary: inkText,
+      rippleColorPrimary: ink
     },
-    Input: { borderRadius: '2px' },
-    Select: { borderRadius: '2px' },
-    Tag: { borderRadius: '2px' },
+    Card: { borderRadius: '0px' },
+    Modal: { borderRadius: '0px' },
+    Dialog: { borderRadius: '0px' },
+    Tag: { borderRadius: '0px' },
+    Input: {
+      borderRadius: '0px',
+      borderFocus: accent,
+      boxShadowFocus: `0 0 0 2px ${ring}`,
+      caretColor: accent,
+      loadingColor: accent
+    },
+    Switch: { railColorActive: accent },
+    Checkbox: { colorChecked: accent, borderChecked: accent, borderFocus: accent },
+    Radio: { colorChecked: accent, borderChecked: accent, borderFocus: accent }
   }
 })
 </script>
 
 <template>
-  <NConfigProvider :theme="themeStore.isDark ? darkTheme : null" :theme-overrides="themeOverrides">
+  <NConfigProvider :theme="isDark ? darkTheme : null" :theme-overrides="themeOverrides">
     <NMessageProvider>
       <NDialogProvider>
-        <template v-if="!authStore.initialized">
-          <div class="boot-loading">
-            <LoadingBars compact />
+        <div v-if="!authStore.initialized" class="boot-loading">
+          <LoadingBars compact />
+        </div>
+        <router-view v-else-if="route.name === 'login'" />
+        <div v-else-if="!authStore.isAuthenticated" class="boot-loading">
+          <LoadingBars compact />
+        </div>
+        <div v-else-if="!authStore.adminAccess" class="forbidden-page">
+          <div class="forbidden-body rise-in">
+            <span class="forbidden-code mono">403</span>
+            <p class="forbidden-text">无管理权限</p>
+            <NButton type="primary" tag="a" :href="`${API_BASE}/`">返回用户中心</NButton>
           </div>
-        </template>
-        <template v-else-if="!authStore.isAuthenticated">
-          <LoginView />
-        </template>
-        <template v-else-if="!authStore.adminAccess">
-          <div class="forbidden-page">
-            <div class="forbidden-card">
-              <span class="forbidden-code">403</span>
-              <strong>当前账户没有管理权限</strong>
-              <p class="muted">此账户已登录，但不属于 admin / max 用户组，无法访问管理台。如需权限请联系 Max 管理员调整用户组。</p>
-              <NButton type="primary" tag="a" :href="`${API_BASE}/`">返回用户中心</NButton>
-            </div>
-          </div>
-        </template>
-        <template v-else>
-          <AdminLayout>
-            <router-view />
-          </AdminLayout>
-        </template>
+        </div>
+        <AdminLayout v-else>
+          <router-view v-slot="{ Component }">
+            <transition name="page" mode="out-in">
+              <component :is="Component" />
+            </transition>
+          </router-view>
+        </AdminLayout>
       </NDialogProvider>
     </NMessageProvider>
   </NConfigProvider>
@@ -99,18 +129,22 @@ const themeOverrides = computed<GlobalThemeOverrides>(() => {
   padding: 24px;
   background: var(--page-bg);
 }
-.forbidden-card {
-  max-width: 420px;
+.forbidden-body {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 28px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md, 8px);
-  background: var(--surface, #fff);
+  align-items: center;
+  gap: 12px;
 }
-.forbidden-code { font-size: 34px; font-weight: 800; color: var(--text-tertiary); line-height: 1; }
-.forbidden-card strong { font-size: 16px; font-weight: 650; }
-.forbidden-card p { margin: 0 0 6px; font-size: 13px; line-height: 1.6; }
+.forbidden-code {
+  font-size: 40px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--text-tertiary);
+}
+.forbidden-text {
+  margin: 0 0 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
 </style>

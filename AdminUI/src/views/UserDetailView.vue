@@ -95,23 +95,28 @@ const TABS: Array<{ key: TabKey; label: string }> = [
 const tab = ref<TabKey>(TAB_KEYS.includes(route.query.tab as TabKey) ? route.query.tab as TabKey : 'overview')
 const visited = ref<Set<TabKey>>(new Set([tab.value]))
 
-async function activateTab(next: TabKey) {
-  visited.value.add(next)
-  await router.replace({ query: { ...route.query, tab: next === 'overview' ? undefined : next } })
+async function loadTabData(next: TabKey) {
   if (next === 'sessions') await loadSessions()
   else if (next === 'token') await loadToken(0)
   else if (next === 'activity') await loadActivity(1)
+}
+
+async function activateTab(next: TabKey) {
+  tab.value = next
+  visited.value.add(next)
+  await router.replace({ query: { ...route.query, tab: next === 'overview' ? undefined : next } })
+  await loadTabData(next)
 }
 
 watch(() => route.query.tab, v => {
   const next = TAB_KEYS.includes(v as TabKey) ? v as TabKey : 'overview'
   if (next !== tab.value) {
     tab.value = next
-    void activateTab(next)
+    visited.value.add(next)
+    void loadTabData(next)
   }
 })
-// 深链直达非概览标签时主动加载（watch 不会因初值触发）
-if (tab.value !== 'overview') void activateTab(tab.value)
+if (tab.value !== 'overview') void loadTabData(tab.value)
 
 // ============ 概览：访问控制 ============
 const groupDraft = ref('normal')
@@ -133,10 +138,10 @@ async function patchUser(body: Record<string, unknown>, okText: string) {
     statusSaving.value = false
   }
 }
-const saveGroup = () => patchUser({ group: groupDraft.value }, '用户组已更新，该用户全部会话已被吊销')
-const banUser = () => patchUser({ status: 'Banned' }, '用户已封禁，其全部会话已被吊销')
-const lockUser = () => patchUser({ status: 'Locked' }, '用户已锁定')
-const restoreUser = () => patchUser({ status: 'Active' }, '用户已恢复为正常状态')
+const saveGroup = () => patchUser({ group: groupDraft.value }, '用户组已更新')
+const banUser = () => patchUser({ status: 'Banned' }, '已封禁')
+const lockUser = () => patchUser({ status: 'Locked' }, '已锁定')
+const restoreUser = () => patchUser({ status: 'Active' }, '已恢复')
 
 // ============ 概览：危险区 ============
 const softVisible = ref(false)
@@ -150,7 +155,7 @@ async function confirmSoftDelete() {
   softSaving.value = true
   try {
     await authStore.request(`/api/admin/users/${encodeURIComponent(detail.value.uid)}`, { method: 'DELETE' })
-    message.success(`用户 ${detail.value.name} 已软删除，可随时重新启用`)
+    message.success('已删除')
     softVisible.value = false
     await load()
   } catch (err) {
@@ -174,7 +179,7 @@ async function confirmHardDelete() {
   hardSaving.value = true
   try {
     await authStore.request(`/api/admin/users/${encodeURIComponent(detail.value.uid)}/hard`, { method: 'DELETE' })
-    message.success(`用户 ${detail.value.name} 已硬删除，用户名与邮箱已释放`)
+    message.success('已彻底删除')
     hardVisible.value = false
     void router.replace('/users')
   } catch (err) {
@@ -215,7 +220,7 @@ function confirmRevokeAllSessions() {
   if (!detail.value) return
   dialog.warning({
     title: '吊销全部会话',
-    content: `确定吊销 ${detail.value.name} 的全部登录会话吗？该用户所有设备将立即退出登录，需重新认证。`,
+    content: `吊销 ${detail.value.name} 的全部会话？`,
     positiveText: '全部吊销',
     negativeText: '取消',
     onPositiveClick: () => revokeAllSessions()
@@ -237,7 +242,7 @@ function confirmRevokeToken() {
   if (!detail.value) return
   dialog.warning({
     title: '吊销登录令牌',
-    content: `确定吊销 ${detail.value.name} 的登录令牌吗？该用户的个人访问令牌将立即失效，使用它的集成会收到 401。`,
+    content: `吊销 ${detail.value.name} 的登录令牌？`,
     positiveText: '吊销',
     negativeText: '取消',
     onPositiveClick: () => revokeToken()
@@ -311,7 +316,7 @@ async function savePassword() {
     await authStore.request(`/api/admin/users/${encodeURIComponent(detail.value.uid)}/reset-password`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ newPassword: newPassword.value })
     })
-    message.success('密码已重置，该用户全部会话已被吊销')
+    message.success('密码已重置')
     passwordVisible.value = false
     newPassword.value = ''
   } catch (err) {
@@ -416,23 +421,20 @@ async function loadActivity(p = actPage.value) {
 
 <template>
   <section class="admin-page">
-    <StateBlock v-if="state === 'loading'" state="loading" loading-text="正在加载用户详情…" />
+    <StateBlock v-if="state === 'loading'" state="loading" />
     <StateBlock
       v-else-if="state === 'forbidden'"
       state="forbidden"
-      forbidden-text="没有权限查看该用户"
-      description="admin 用户组只能查看 normal 组用户。"
+      forbidden-text="无权限查看"
     />
     <StateBlock
       v-else-if="state === 'missing'"
       state="empty"
-      empty-text="用户不存在或已被删除"
-      description="该用户可能已被硬删除，或链接已失效。"
+      empty-text="用户不存在"
     />
     <StateBlock
       v-else-if="state === 'error'"
       state="error"
-      error-text="用户详情加载失败"
       :description="errorText"
       retryable
       @retry="load"
@@ -468,8 +470,8 @@ async function loadActivity(p = actPage.value) {
       </div>
 
       <!-- 标签：概览 / 会话 / UserToken / 活动记录 -->
-      <div class="detail-tabs segmented">
-        <button v-for="t in TABS" :key="t.key" type="button" :class="{ active: tab === t.key }" @click="tab = t.key">
+      <div class="detail-tabs tab-bar" role="tablist">
+        <button v-for="t in TABS" :key="t.key" type="button" role="tab" :aria-selected="tab === t.key" :class="['tab-item', { active: tab === t.key }]" @click="activateTab(t.key)">
           {{ t.label }}
         </button>
       </div>
@@ -507,7 +509,6 @@ async function loadActivity(p = actPage.value) {
         <div v-if="canAccessControl" class="admin-panel">
           <div class="admin-panel-header">
             <span class="admin-panel-title">访问控制</span>
-            <span class="admin-panel-subtitle">变更用户组或状态将吊销该用户全部会话。</span>
           </div>
           <div class="admin-panel-body control-body">
             <div v-if="canEditGroup" class="control-row">
@@ -519,7 +520,7 @@ async function loadActivity(p = actPage.value) {
                     更新用户组
                   </NButton>
                 </template>
-                <span style="white-space:nowrap">将用户组改为 {{ groupDraft }}？其全部会话将被吊销。</span>
+                <span style="white-space:nowrap">改为 {{ groupDraft }}？</span>
               </NPopconfirm>
             </div>
             <div v-if="canEditStatus" class="control-row">
@@ -529,13 +530,13 @@ async function loadActivity(p = actPage.value) {
                   <template #trigger>
                     <NButton size="small" quaternary type="warning" :disabled="isSelf" :loading="statusSaving">封禁</NButton>
                   </template>
-                  <span style="white-space:nowrap">封禁 {{ detail.name }}？其全部会话将被吊销。</span>
+                  <span style="white-space:nowrap">封禁 {{ detail.name }}？</span>
                 </NPopconfirm>
                 <NPopconfirm :disabled="isSelf" @positive-click="lockUser">
                   <template #trigger>
                     <NButton size="small" quaternary type="warning" :disabled="isSelf" :loading="statusSaving">锁定</NButton>
                   </template>
-                  <span style="white-space:nowrap">锁定 {{ detail.name }}？锁定期内无法登录。</span>
+                  <span style="white-space:nowrap">锁定 {{ detail.name }}？</span>
                 </NPopconfirm>
               </template>
               <NPopconfirm v-else :disabled="isSelf" @positive-click="restoreUser">
@@ -544,23 +545,22 @@ async function loadActivity(p = actPage.value) {
                     {{ isDeleted ? '恢复账号' : '解除封禁/锁定' }}
                   </NButton>
                 </template>
-                <span style="white-space:nowrap">将 {{ detail.name }} 恢复为正常状态？</span>
+                <span style="white-space:nowrap">恢复 {{ detail.name }}？</span>
               </NPopconfirm>
-              <span v-if="isSelf" class="muted small">不能对自己执行封禁 / 锁定 / 删除。</span>
+              <span v-if="isSelf" class="muted small">不能对自己操作</span>
             </div>
           </div>
         </div>
         <div v-else class="admin-panel">
           <div class="admin-panel-header">
             <span class="admin-panel-title">访问控制</span>
-            <span class="admin-panel-subtitle">当前用户组仅可查看；修改用户组 / 状态需要 max 组权限。</span>
+            <span class="admin-panel-subtitle">仅可查看</span>
           </div>
         </div>
 
         <div v-if="canSoftDelete || canHardDelete || isDeleted" class="admin-panel danger-panel">
           <div class="admin-panel-header">
             <span class="admin-panel-title">危险区</span>
-            <span class="admin-panel-subtitle">删除操作会立即吊销该用户的全部会话与 Token。</span>
           </div>
           <div class="admin-panel-body danger-body">
             <template v-if="canSoftDelete">
@@ -569,7 +569,7 @@ async function loadActivity(p = actPage.value) {
                 <template #trigger>
                   <NButton quaternary type="primary" :loading="statusSaving">恢复账号</NButton>
                 </template>
-                <span style="white-space:nowrap">恢复 {{ detail.name }} 为正常状态？</span>
+                <span style="white-space:nowrap">恢复 {{ detail.name }}？</span>
               </NPopconfirm>
             </template>
             <NButton v-if="canHardDelete" quaternary type="error" @click="openHardDelete">硬删除</NButton>
@@ -579,10 +579,10 @@ async function loadActivity(p = actPage.value) {
 
       <!-- 会话 -->
       <div v-else-if="tab === 'sessions'" class="tab-body">
-        <StateBlock v-if="sessionsState === 'loading'" state="loading" loading-text="正在加载会话…" />
+        <StateBlock v-if="sessionsState === 'loading'" state="loading" />
         <StateBlock
           v-else-if="sessionsState === 'error'"
-          state="error" error-text="会话加载失败" :description="sessionsError" retryable
+          state="error" :description="sessionsError" retryable
           @retry="loadSessions(true)"
         />
         <StateBlock v-else-if="sessionsState === 'empty'" state="empty" empty-text="没有会话记录" />
@@ -612,13 +612,13 @@ async function loadActivity(p = actPage.value) {
 
       <!-- UserToken -->
       <div v-else-if="tab === 'token'" class="tab-body">
-        <StateBlock v-if="tokenState === 'loading'" state="loading" loading-text="正在加载登录令牌…" />
+        <StateBlock v-if="tokenState === 'loading'" state="loading" />
         <StateBlock
           v-else-if="tokenState === 'error'"
-          state="error" error-text="登录令牌加载失败" :description="tokenError" retryable
+          state="error" :description="tokenError" retryable
           @retry="loadToken(0, true)"
         />
-        <StateBlock v-else-if="!tokenInfo" state="empty" empty-text="该用户尚未创建登录令牌" />
+        <StateBlock v-else-if="!tokenInfo" state="empty" empty-text="尚未创建登录令牌" />
         <template v-else>
           <dl class="admin-detail-grid">
             <div><dt>令牌前缀</dt><dd class="mono">{{ tokenInfo.tokenPrefix || '—' }}</dd></div>
@@ -655,19 +655,18 @@ async function loadActivity(p = actPage.value) {
 
       <!-- 活动记录 -->
       <div v-else class="tab-body">
-        <StateBlock v-if="actState === 'loading'" state="loading" loading-text="正在加载活动记录…" />
+        <StateBlock v-if="actState === 'loading'" state="loading" />
         <StateBlock
           v-else-if="actState === 'forbidden'"
           state="forbidden"
-          forbidden-text="没有权限查看审计日志"
-          description="审计日志仅对 max 用户组开放。"
+          forbidden-text="无权限查看"
         />
         <StateBlock
           v-else-if="actState === 'error'"
-          state="error" error-text="活动记录加载失败" :description="actError" retryable
+          state="error" :description="actError" retryable
           @retry="loadActivity(actPage)"
         />
-        <StateBlock v-else-if="actState === 'empty'" state="empty" empty-text="该用户暂无审计事件" />
+        <StateBlock v-else-if="actState === 'empty'" state="empty" empty-text="暂无记录" />
         <template v-else>
           <div class="session-list">
             <div v-for="log in actLogs" :key="log.id" class="admin-line-card">
@@ -717,11 +716,11 @@ async function loadActivity(p = actPage.value) {
           <span class="admin-field-label">新密码</span>
           <NInput v-model:value="newPassword" type="password" show-password-on="click" placeholder="输入新密码" />
           <span v-if="policy" class="field-hint">
-            策略：至少 {{ pwMinLength }} 位<template v-if="policy.requireDigit"> · 含数字</template><template v-if="policy.requireLowercase"> · 含小写</template><template v-if="policy.requireUppercase"> · 含大写</template><template v-if="policy.requireNonAlphanumeric"> · 含符号</template><template v-if="policy.checkBreachedPasswords">；服务端另做泄露密码检查</template>
+            至少 {{ pwMinLength }} 位<template v-if="policy.requireDigit"> · 含数字</template><template v-if="policy.requireLowercase"> · 含小写</template><template v-if="policy.requireUppercase"> · 含大写</template><template v-if="policy.requireNonAlphanumeric"> · 含符号</template>
           </span>
           <span v-for="issue in newPassword ? pwIssues : []" :key="issue" class="field-error">{{ issue }}</span>
         </label>
-        <p class="muted small modal-note">重置成功后，该用户全部会话将被吊销。</p>
+        <p class="muted small modal-note">重置后其全部会话失效</p>
         <div class="modal-actions">
           <NButton quaternary @click="passwordVisible = false">取消</NButton>
           <NButton type="primary" :loading="passwordSaving" :disabled="!passwordValid" @click="savePassword">重置密码</NButton>
@@ -733,7 +732,7 @@ async function loadActivity(p = actPage.value) {
     <NModal v-model:show="softVisible" preset="card" style="width:min(calc(100vw - 24px),480px)" title="确认软删除">
       <div class="admin-form-stack">
         <p class="modal-note">
-          确认软删除 <strong>{{ detail?.name }}</strong>？其全部会话与 Token 将被吊销；账号标记为已删除，之后可随时「恢复账号」。
+          删除 <strong>{{ detail?.name }}</strong>？可随时恢复。
         </p>
         <div class="modal-actions">
           <NButton quaternary @click="softVisible = false">取消</NButton>
@@ -746,12 +745,10 @@ async function loadActivity(p = actPage.value) {
     <NModal v-model:show="hardVisible" preset="card" style="width:min(calc(100vw - 24px),520px)" title="确认硬删除">
       <div class="admin-form-stack">
         <div class="delete-hard-warning">
-          <p><strong>此操作不可恢复。</strong></p>
+          <p><strong>不可恢复。</strong></p>
           <p>
-            账号 <strong>{{ detail?.name }}</strong>（{{ detail?.email || '无邮箱' }}）的全部数据——会话、登录令牌、MFA 设置、
-            外部登录绑定与 OAuth 授权——将被物理删除，其用户名与邮箱会立即释放，可被其他人注册。
+            <strong>{{ detail?.name }}</strong> 的全部数据将被删除，用户名与邮箱立即释放。
           </p>
-          <p class="muted small">确认后还需要完成 MFA（TOTP / Passkey）验证。</p>
         </div>
         <label class="admin-field">
           <span class="admin-field-label">输入用户名 <strong class="mono">{{ detail?.name }}</strong> 以确认</span>
@@ -803,6 +800,6 @@ async function loadActivity(p = actPage.value) {
 .tab-footer { display: flex; gap: 8px; margin-top: 4px; flex-wrap: wrap; }
 .modal-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .modal-note { margin: 0; }
-.delete-hard-warning { border: 1px solid rgba(208, 48, 80, .35); background: rgba(208, 48, 80, .08); border-radius: 6px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+.delete-hard-warning { border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent); background: var(--danger-soft); padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
 .delete-hard-warning p { margin: 0; }
 </style>

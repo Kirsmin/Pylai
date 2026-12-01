@@ -11,8 +11,6 @@
     "type-check": "vue-tsc --build"
   },
   "dependencies": {
-    "@vicons/carbon": "0.13.0",
-    "@vicons/fluent": "0.13.0",
     "@vicons/tabler": "0.13.0",
     "naive-ui": "2.44.1",
     "pinia": "3.0.4",
