@@ -1,19 +1,17 @@
 <script setup lang="ts">
 /* 四态统一渲染：Loading / Empty / Error / Forbidden。
-   加载态统一使用 LoadingBars；加载失败绝不再伪装成"没有数据"。 */
+   加载态统一使用 LoadingText（纯文本「加载中」）；加载失败绝不再伪装成"没有数据"。 */
 import { AlertCircle, Inbox, Lock } from '@vicons/tabler'
-import LoadingBars from '@/components/LoadingBars.vue'
+import LoadingText from '@/components/LoadingText.vue'
 
 withDefaults(defineProps<{
   state: 'loading' | 'empty' | 'error' | 'forbidden'
   description?: string
-  loadingText?: string
   emptyText?: string
   errorText?: string
   forbiddenText?: string
   retryable?: boolean
 }>(), {
-  loadingText: '',
   emptyText: '暂无数据',
   errorText: '加载失败',
   forbiddenText: '没有访问权限'
@@ -24,7 +22,7 @@ const emit = defineEmits<{ retry: [] }>()
 
 <template>
   <div class="state-block" :data-state="state" role="status">
-    <LoadingBars v-if="state === 'loading'" :label="loadingText" />
+    <LoadingText v-if="state === 'loading'" />
     <template v-else-if="state === 'empty'">
       <NIcon class="state-icon" :component="Inbox" />
       <p class="state-text">{{ emptyText }}</p>

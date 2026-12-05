@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { Component } from 'vue'
 import { useMessage } from 'naive-ui'
-import { Apps, CaretDown, ChevronLeft, ChevronRight, Gauge, Logout, ShieldLock, Users } from '@vicons/tabler'
+import { Apps, CaretDown, ChevronLeft, ChevronRight, DotsVertical, Gauge, Logout, ShieldLock, Users } from '@vicons/tabler'
 import { useAuthStore } from '@/stores/auth'
 import MfaStepUpModal from '@/components/MfaStepUpModal.vue'
 
@@ -48,11 +48,6 @@ function toggleCollapse() {
   localStorage.setItem(COLLAPSE_STORAGE_KEY, collapsed.value ? '1' : '0')
 }
 
-const avatarLetter = computed(() => {
-  const name = authStore.displayName || authStore.group || '?'
-  return name.trim().charAt(0).toUpperCase() || '?'
-})
-
 const userMenuOptions = computed(() => [
   { label: '账户安全', key: 'security' },
   { type: 'divider' as const, key: 'divider' },
@@ -77,11 +72,6 @@ const appVersion = __APP_VERSION__
 <template>
   <div :class="['admin-shell', { collapsed }]">
     <aside class="admin-sidebar">
-      <button type="button" class="sidebar-brand" aria-label="返回概览" @click="navTo('/')">
-        <span class="brand-mark cut-sm">P</span>
-        <span class="brand-name">Pylai Admin</span>
-      </button>
-
       <nav class="sidebar-nav" aria-label="管理导航">
         <button
           v-for="(item, index) in navItems"
@@ -99,7 +89,6 @@ const appVersion = __APP_VERSION__
 
       <div class="sidebar-footer">
         <div class="user-card">
-          <span class="user-avatar">{{ avatarLetter }}</span>
           <div class="user-meta">
             <span class="user-name truncate">{{ authStore.displayName || authStore.user?.name }}</span>
             <span class="user-group mono truncate">{{ authStore.group }}</span>
@@ -128,15 +117,14 @@ const appVersion = __APP_VERSION__
     <div class="admin-main">
       <header class="admin-header">
         <div class="header-left">
-          <span class="mobile-brand brand-mark cut-sm">P</span>
           <span class="header-index mono">{{ activeIndex }}</span>
           <span class="header-title truncate">{{ route.meta.pageTitle }}</span>
         </div>
         <NDropdown :options="userMenuOptions" placement="bottom-end" @select="onUserMenuSelect">
           <button class="user-menu-trigger" type="button" aria-label="用户菜单">
-            <span class="user-avatar">{{ avatarLetter }}</span>
             <span class="user-menu-name truncate">{{ authStore.displayName }}</span>
             <NIcon class="user-menu-caret" :component="CaretDown" />
+            <NIcon class="user-menu-dots" :component="DotsVertical" />
           </button>
         </NDropdown>
       </header>

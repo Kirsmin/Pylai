@@ -7,7 +7,7 @@ import PageHeader from '@/components/PageHeader.vue'
 import AppBadge from '@/components/AppBadge.vue'
 import DateTimeText from '@/components/DateTimeText.vue'
 import StateBlock from '@/components/StateBlock.vue'
-import LoadingBars from '@/components/LoadingBars.vue'
+import LoadingText from '@/components/LoadingText.vue'
 
 const authStore = useAuthStore()
 const message = useMessage()
@@ -329,7 +329,7 @@ onMounted(load)
           </div>
           <p v-if="insecureContext" class="field-hint">需要 HTTPS 环境</p>
           <p v-if="passkeyMessage" class="success-msg">{{ passkeyMessage }}</p>
-          <LoadingBars v-if="passkeyListLoading" compact />
+          <LoadingText v-if="passkeyListLoading" compact />
           <template v-else>
             <NAlert v-if="authStore.mfaCredentialsError" type="error" :show-icon="false">
               列表加载失败

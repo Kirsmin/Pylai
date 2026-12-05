@@ -10,7 +10,7 @@ import AppBadge from '@/components/AppBadge.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import DateTimeText from '@/components/DateTimeText.vue'
 import StateBlock from '@/components/StateBlock.vue'
-import LoadingBars from '@/components/LoadingBars.vue'
+import LoadingText from '@/components/LoadingText.vue'
 import FilterPanel from '@/components/FilterPanel.vue'
 import type { AdminInviteCode, AdminInviteCodeCreateResponse, AdminInviteCodeListResponse } from '@/types/admin'
 
@@ -500,7 +500,7 @@ void load()
 
     <!-- 详情 -->
     <NModal v-model:show="detailVisible" preset="card" style="width:min(92%,600px)" title="邀请码详情">
-      <LoadingBars v-if="detailLoading" compact />
+      <LoadingText v-if="detailLoading" compact />
       <template v-else-if="detail">
         <dl class="admin-detail-grid">
           <div><dt>邀请码</dt><dd class="mono">{{ detail.prefix }}...</dd></div>

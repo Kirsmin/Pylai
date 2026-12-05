@@ -7,7 +7,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useDark } from '@/composables/useDark'
 import { API_BASE } from '@/utils/http'
 import AdminLayout from '@/components/AdminLayout.vue'
-import LoadingBars from '@/components/LoadingBars.vue'
+import LoadingText from '@/components/LoadingText.vue'
 
 const authStore = useAuthStore()
 const isDark = useDark()
@@ -86,11 +86,11 @@ const themeOverrides = computed<GlobalThemeOverrides>(() => {
     <NMessageProvider>
       <NDialogProvider>
         <div v-if="!authStore.initialized" class="boot-loading">
-          <LoadingBars compact />
+          <LoadingText compact />
         </div>
         <router-view v-else-if="route.name === 'login'" />
         <div v-else-if="!authStore.isAuthenticated" class="boot-loading">
-          <LoadingBars compact />
+          <LoadingText compact />
         </div>
         <div v-else-if="!authStore.adminAccess" class="forbidden-page">
           <div class="forbidden-body rise-in">
