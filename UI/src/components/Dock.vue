@@ -32,7 +32,7 @@ const themeIconClass = computed(() =>
 
     <div class="dock-item dock-user">
       <template v-if="authStore.isAuthenticated">
-        <span class="user-name" @click="router.push('/login')">{{ userDisplayName }}</span>
+        <span class="user-name" @click="router.push('/')">{{ userDisplayName }}</span>
       </template>
       <template v-else>
         <span class="auth-link" @click="router.push('/login')">登录</span>
