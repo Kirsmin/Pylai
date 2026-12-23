@@ -8,7 +8,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use regex::Regex;
-use serde_json::{Value, json};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::core::*;
@@ -85,7 +85,21 @@ impl ReleaseClient {
         self.api_url("releases/latest")
     }
 
-    pub fn check_latest(&self) -> Option<(String, String, Value)> {
+    pub fn check_latest(&self, include_prerelease: bool) -> Option<(String, String, Value)> {
+        if include_prerelease && !self.is_custom {
+            let url = self.api_url("releases?per_page=1").ok()?;
+            let resp = Self::agent(15)
+                .get(&url)
+                .set("Accept", "application/vnd.github+json")
+                .set("X-GitHub-Api-Version", "2022-11-28")
+                .call()
+                .ok()?;
+            let list: Vec<Value> = serde_json::from_reader(resp.into_reader()).ok()?;
+            let data = list.into_iter().next()?;
+            let tag = data.get("tag_name")?.as_str()?.to_string();
+            let version = tag.strip_prefix('v').unwrap_or(&tag).to_string();
+            return Some((version, tag, data));
+        }
         let url = self.latest_url().ok()?;
         let mut req = Self::agent(15).get(&url);
         if !self.is_custom {
@@ -119,58 +133,6 @@ impl ReleaseClient {
         serde_json::from_reader(resp.into_reader()).ok()
     }
 
-    pub fn list_releases(&self, include_prerelease: bool, limit: usize) -> Vec<Value> {
-        if self.is_custom {
-            return Vec::new();
-        }
-        let Ok(url) = self.api_url(&format!("releases?per_page={limit}")) else {
-            return Vec::new();
-        };
-        let Ok(resp) = Self::agent(20)
-            .get(&url)
-            .set("Accept", "application/vnd.github+json")
-            .set("X-GitHub-Api-Version", "2022-11-28")
-            .call()
-        else {
-            return Vec::new();
-        };
-        let Ok(Value::Array(rels)) = serde_json::from_reader::<_, Value>(resp.into_reader()) else {
-            return Vec::new();
-        };
-        let mut items = Vec::new();
-        for rel in rels {
-            let Some(tag_raw) = rel.get("tag_name").and_then(|v| v.as_str()) else {
-                continue;
-            };
-            let tag = tag_raw
-                .strip_prefix('v')
-                .or_else(|| tag_raw.strip_prefix('V'))
-                .unwrap_or(tag_raw);
-            if tag.is_empty() {
-                continue;
-            }
-            let prerelease = rel
-                .get("prerelease")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            if prerelease && !include_prerelease {
-                continue;
-            }
-            let assets: Vec<Value> = rel
-                .get("assets")
-                .and_then(|v| v.as_array())
-                .map(|arr| arr.iter().filter_map(|a| a.get("name").cloned()).collect())
-                .unwrap_or_default();
-            items.push(json!({
-                "version": tag,
-                "prerelease": prerelease,
-                "published_at": rel.get("published_at").and_then(|v| v.as_str()).unwrap_or(""),
-                "assets": assets,
-            }));
-        }
-        items
-    }
-
     pub fn fetch_asset_sha256(&self, version: &str, filename: &str) -> Option<String> {
         let url = self.release_url(version, &format!("{filename}.sha256"));
         let resp = Self::agent(30).get(&url).call().ok()?;
@@ -188,16 +150,21 @@ impl ReleaseClient {
         sha256_expected: Option<&str>,
     ) -> MResult<()> {
         let url = self.release_url(version, filename);
-        out(format!("==> 下载 {filename} ..."));
         let resp = Self::agent(300).get(&url).call().map_err(|e| {
             let _ = fs::remove_file(dest);
             ManageError(format!("下载失败: {e}"))
         })?;
+        let total = resp
+            .header("Content-Length")
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(0);
+        let mut bar = Progress::new(&format!("下载 {filename}"), total);
         let result = (|| -> MResult<String> {
             let mut file = fs::File::create(dest)?;
             let mut hasher = Sha256::new();
             let mut reader = resp.into_reader();
             let mut buf = vec![0u8; 1024 * 1024];
+            let mut done = 0u64;
             loop {
                 let n = reader.read(&mut buf)?;
                 if n == 0 {
@@ -205,6 +172,8 @@ impl ReleaseClient {
                 }
                 hasher.update(&buf[..n]);
                 file.write_all(&buf[..n])?;
+                done += n as u64;
+                bar.set(done);
             }
             Ok(hex::encode(hasher.finalize()))
         })();
@@ -212,6 +181,7 @@ impl ReleaseClient {
         let actual = match result {
             Ok(h) => h,
             Err(e) => {
+                bar.clear();
                 let _ = fs::remove_file(dest);
                 return Err(ManageError(format!("下载失败: {e}")));
             }
@@ -221,11 +191,13 @@ impl ReleaseClient {
             && !expected.is_empty()
             && actual != expected.to_lowercase()
         {
+            bar.clear();
             let _ = fs::remove_file(dest);
             return Err(ManageError(format!(
                 "SHA256 校验失败: 期望 {expected}, 实际 {actual}"
             )));
         }
+        bar.finish(&format!("下载完成: {filename}（{}）", human_bytes(total)));
         Ok(())
     }
 }
@@ -303,7 +275,7 @@ impl<'a> SelfUpdater<'a> {
     }
 
     pub fn check(&self) -> Option<(String, Value)> {
-        let (version, _, info) = self.client.check_latest()?;
+        let (version, _, info) = self.client.check_latest(false)?;
         if !version_gt(&version, VERSION) {
             return None;
         }
@@ -324,7 +296,7 @@ impl<'a> SelfUpdater<'a> {
         let version = if let Some(tv) = target_version {
             normalize_release_version(tv)?
         } else {
-            match self.client.check_latest() {
+            match self.client.check_latest(false) {
                 Some((v, _, _)) => v,
                 None => {
                     out("无法获取最新版本信息。");
@@ -508,15 +480,24 @@ impl<'a> SelfUpdater<'a> {
 
 pub fn sha256_file_of(path: &Path) -> MResult<String> {
     let mut file = fs::File::open(path)?;
+    let total = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let mut bar = Progress::new(
+        "校验文件",
+        if total >= 32 * 1024 * 1024 { total } else { 0 },
+    );
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 65536];
+    let mut done = 0u64;
     loop {
         let n = file.read(&mut buf)?;
         if n == 0 {
             break;
         }
         hasher.update(&buf[..n]);
+        done += n as u64;
+        bar.set(done);
     }
+    bar.finish("");
     Ok(hex::encode(hasher.finalize()))
 }
 
@@ -528,58 +509,29 @@ pub fn resolve_remote_version(
     manager: &ManagerConfig,
     requested: Option<&str>,
     yes: bool,
-    prompt: &str,
+    _prompt: &str,
 ) -> MResult<String> {
     if let Some(req) = requested {
         return normalize_release_version(req);
     }
-    let mut releases = client.list_releases(manager.include_prerelease(), 12);
-    if releases.is_empty() && !manager.include_prerelease() {
-        releases = client.list_releases(true, 12);
-    }
-
-    if releases.is_empty() {
-        if let Some((version, _, _)) = client.check_latest() {
-            if yes {
-                out(format!(
-                    "云端最近版本: v{version}（自定义镜像源无法枚举历史版本）"
-                ));
-                return Ok(version);
-            }
-            out(format!("云端最近版本: v{version}"));
-            if ask_bool("使用该版本？", true) {
-                return Ok(version);
-            }
+    if let Some((version, _, _)) = client.check_latest(manager.include_prerelease()) {
+        if yes {
+            out(format!("目标版本: v{version}"));
+            return Ok(version);
         }
-        return Err(ManageError(
-            "无法获取云端版本信息，请检查网络与镜像源设置。".to_string(),
-        ));
+        out(format!("云端最新版本: v{version}"));
+        if ask_bool("使用最新版本？", true) {
+            return Ok(version);
+        }
+        let custom = ask("输入指定版本号（留空取消）", None, false, true);
+        if custom.trim().is_empty() {
+            return Err(ManageError("已取消。".to_string()));
+        }
+        return normalize_release_version(custom.trim());
     }
-
-    if yes && let Some(v) = releases[0].get("version").and_then(|x| x.as_str()) {
-        return Ok(v.to_string());
-    }
-
-    let options: Vec<(String, String)> = releases
-        .iter()
-        .filter_map(|r| {
-            let v = r.get("version")?.as_str()?.to_string();
-            let kind = if r
-                .get("prerelease")
-                .and_then(|x| x.as_bool())
-                .unwrap_or(false)
-            {
-                "预发布"
-            } else {
-                "正式版"
-            };
-            Some((format!("v{v}（{kind}）"), v))
-        })
-        .collect();
-    match choose(&options, prompt) {
-        Some(v) => Ok(v),
-        None => Err(ManageError("未选择版本。".to_string())),
-    }
+    Err(ManageError(
+        "无法获取云端版本，请检查网络与镜像源，或改用本地安装包。".to_string(),
+    ))
 }
 
 pub fn ensure_remote_tar(
@@ -605,30 +557,23 @@ pub fn ensure_remote_tar(
     if dest.is_file() && !force {
         let actual = sha256_file_of(&dest)?;
         if actual == remote_sha {
-            out(format!("==> 使用已下载的安装包: {}", dest.display()));
+            out("使用本地缓存的安装包。");
             return Ok(dest);
         }
-        out("[警告] 缓存安装包校验不匹配，重新下载。");
+        out("警告: 缓存安装包校验不匹配，重新下载。");
     }
 
     client.download(version, &filename, &dest, Some(&remote_sha))?;
-    out(format!(
-        "==> 下载完成: {}（SHA256 校验通过）",
-        dest.display()
-    ));
     Ok(dest)
 }
 
 pub fn choose_install_source(prompt: &str) -> MResult<&'static str> {
     let options = vec![
-        (
-            "本地磁盘上的 Pylai-<version>-Linux-<arch>.tar".to_string(),
-            "local",
-        ),
-        ("从云端 GitHub Release 下载并选择版本".to_string(), "remote"),
+        ("从云端下载最新版本".to_string(), "remote"),
+        ("选择本地安装包 (.tar)".to_string(), "local"),
     ];
     match choose(&options, prompt) {
         Some(s) => Ok(s),
-        None => Err(ManageError("未选择来源。".to_string())),
+        None => Err(ManageError("已取消。".to_string())),
     }
 }

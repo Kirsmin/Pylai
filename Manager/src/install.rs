@@ -28,20 +28,17 @@ fn toml_text_of(v: Option<serde_json::Value>) -> String {
         .unwrap_or_default()
 }
 
-/// 顺序流水线步骤打印：`  i/n name ... 完成/失败`
-fn run_step<F: FnOnce() -> MResult<()>>(name: &str, idx: usize, total: usize, f: F) -> MResult<()> {
-    fmt_write(&format!("  {idx}/{total} {name} ... "));
-    match f() {
-        Ok(()) => {
-            out("完成");
-            Ok(())
-        }
-        Err(e) => {
-            out("失败");
-            out(format!("! {e}"));
-            Err(e)
-        }
-    }
+fn run_step<T, F: FnOnce() -> MResult<T>>(
+    name: &str,
+    idx: usize,
+    total: usize,
+    f: F,
+) -> MResult<T> {
+    step_line(idx, total, name);
+    f().map_err(|e| {
+        out(format!("  失败: {e}"));
+        e
+    })
 }
 
 // ============================================================================
@@ -280,7 +277,7 @@ impl InstallWizard {
                     if let Some(prev) = self.history.pop() {
                         self.phase_idx = prev;
                     } else {
-                        out("! 已经是第一阶段。");
+                        out("已经是第一阶段。");
                     }
                 }
                 Err(WizardSignal::Skip) => {
@@ -514,11 +511,11 @@ impl InstallWizard {
         help_topic: &str,
     ) -> Result<String, WizardSignal> {
         let default_hint = match default {
-            Some(d) if !d.is_empty() => format!(" ({d})"),
+            Some(d) if !d.is_empty() => format!(" [{d}]"),
             _ => String::new(),
         };
         loop {
-            let prompt_line = format!("? {prompt}{default_hint} › ");
+            let prompt_line = format!("{prompt}{default_hint} › ");
             let raw = read_prompt_raw(&prompt_line, secret);
             let value = raw.trim();
             if value == "?" && !help_topic.is_empty() {
@@ -529,7 +526,7 @@ impl InstallWizard {
                 if !self.history.is_empty() {
                     return Err(WizardSignal::Back);
                 }
-                out("! 已经是第一阶段。");
+                out("已经是第一阶段。");
                 continue;
             }
             if value == "!" {
@@ -544,7 +541,7 @@ impl InstallWizard {
             if allow_blank {
                 return Ok(String::new());
             }
-            out("! 该项不能为空。");
+            out("不能为空。");
         }
     }
 
@@ -556,7 +553,7 @@ impl InstallWizard {
             {
                 return Ok(value);
             }
-            out("! 请输入 1-65535 之间的数字。");
+            out("请输入 1-65535 之间的数字。");
         }
     }
 
@@ -711,24 +708,18 @@ impl InstallService {
 
     pub fn install_interactive(ctx: &mut AppContext, migrate: bool) -> MResult<()> {
         print_swap_hint_if_low_memory();
-        let source = choose_install_source("请选择安装包的来源")?;
+        let source = choose_install_source("安装包来源")?;
         let client = ReleaseClient::new(&ctx.manager);
         let tar_path = if source == "remote" {
-            let version =
-                resolve_remote_version(&client, &ctx.manager, None, false, "请选择要安装的版本")?;
+            let version = resolve_remote_version(&client, &ctx.manager, None, false, "")?;
             ensure_remote_tar(&client, &ctx.manager, &version, false)?
         } else {
-            select_tar(false, "请选择安装包")?
+            select_tar(false, "选择安装包")?
         };
         let image = ctx.docker.load_image_tar(&tar_path)?;
 
         if migrate {
-            let package = ask(
-                "迁移包来源（本地文件路径或 http(s) URL）",
-                None,
-                false,
-                false,
-            );
+            let package = ask("迁移包路径或 URL", None, false, false);
             Self::install_from_mpi(
                 ctx,
                 &normalize_mpi_source(&package)?,
@@ -901,9 +892,6 @@ impl InstallService {
         let (n, i, t) = next("健康检查");
         run_step(&n, i, t, || {
             let port = answers.api_port as u16;
-            out(format!(
-                "\n==> 等待健康检查 http://127.0.0.1:{port}/health/ready ..."
-            ));
             let healthy = ctx.docker.wait_healthy(port, None, 300)?;
             if !healthy {
                 ctx.docker.dump_diagnostics(200)?;
@@ -1309,71 +1297,38 @@ impl UpdateService {
         )
     }
 
+    /// 交互在线更新：只查最新版本，直接确认后更新，不罗列历史版本。
     pub fn update_interactive(ctx: &mut AppContext) -> MResult<()> {
         let client = ReleaseClient::new(&ctx.manager);
-        let mut releases = client.list_releases(ctx.manager.include_prerelease(), 12);
-        if releases.is_empty() && !ctx.manager.include_prerelease() {
-            releases = client.list_releases(true, 12);
-        }
-
-        if releases.is_empty() {
-            let source = choose_install_source("请选择更新包的来源").unwrap_or("remote");
-            if source == "local" {
-                Self::ensure_manager_up_to_date(ctx, false)?;
-                return Self::update_app(ctx, false, false, "local", None, false);
-            }
-            let target_version =
-                resolve_remote_version(&client, &ctx.manager, None, false, "请选择要更新到的版本")?;
-            let reexec_args =
-                Self::remote_reexec_args(ctx, &target_version, &UpdateArgs::default());
-            Self::ensure_manager_for_remote_release(ctx, &target_version, &reexec_args, false)?;
-            return Self::update_app(ctx, false, false, "remote", Some(&target_version), false);
-        }
-
-        out("云端可用的版本：");
-        for (index, release) in releases.iter().enumerate() {
-            let label = if release
-                .get("prerelease")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false)
-            {
-                "预发布"
-            } else {
-                "正式版"
-            };
-            out(format!(
-                "  [{}] v{}（{label}）",
-                index + 1,
-                release
-                    .get("version")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
+        let Some((version, _, _)) = client.check_latest(ctx.manager.include_prerelease()) else {
+            return Err(ManageError(
+                "无法获取最新版本信息，请检查网络或改用本地包更新。".to_string(),
             ));
+        };
+        let cur = ctx.state.version();
+        out(format!("当前 v{cur} → 最新 v{version}"));
+        if version == cur {
+            if !ask_bool("当前已是最新，仍要重新更新？", false) {
+                out("已取消。");
+                return Ok(());
+            }
+        } else if !ask_bool(&format!("现在更新到 v{version}？"), true) {
+            out("已取消。");
+            return Ok(());
         }
-        out("（输入 + 可从本地磁盘安装 Pylai-<version>-Linux-<arch>.tar）");
+        let args = UpdateArgs {
+            version: Some(version.clone()),
+            ..Default::default()
+        };
+        let reexec_args = Self::remote_reexec_args(ctx, &version, &args);
+        Self::ensure_manager_for_remote_release(ctx, &version, &reexec_args, false)?;
+        Self::update_app(ctx, false, false, "remote", Some(&version), false)
+    }
 
-        let raw = ask("请选择要更新到的版本", Some("1"), false, false)
-            .trim()
-            .to_string();
-        if raw == "+" {
-            Self::ensure_manager_up_to_date(ctx, false)?;
-            return Self::update_app(ctx, false, false, "local", None, false);
-        }
-        let chosen = raw
-            .parse::<usize>()
-            .ok()
-            .filter(|i| *i >= 1 && *i <= releases.len())
-            .and_then(|i| {
-                releases[i - 1]
-                    .get("version")
-                    .and_then(|v| v.as_str())
-                    .map(String::from)
-            })
-            .ok_or_else(|| ManageError("未选择版本。".to_string()))?;
-        let chosen = normalize_release_version(&chosen)?;
-        let reexec_args = Self::remote_reexec_args(ctx, &chosen, &UpdateArgs::default());
-        Self::ensure_manager_for_remote_release(ctx, &chosen, &reexec_args, false)?;
-        Self::update_app(ctx, false, false, "remote", Some(&chosen), false)
+    /// 交互本地包更新：直接从本地 tar 更新。
+    pub fn update_local(ctx: &mut AppContext) -> MResult<()> {
+        Self::ensure_manager_up_to_date(ctx, false)?;
+        Self::update_app(ctx, false, false, "local", None, false)
     }
 
     pub fn check_manager_update(ctx: &AppContext) -> MResult<()> {
@@ -1392,32 +1347,21 @@ impl UpdateService {
 
     pub fn check_app_update(ctx: &AppContext) {
         if !ctx.state.installed() {
-            out("Pylai 未安装，无法比较版本。");
+            out("Pylai 未安装。");
             return;
         }
         let client = ReleaseClient::new(&ctx.manager);
-        let Some((version, _, info)) = client.check_latest() else {
-            out("无法获取云端最新 Pylai 版本信息。");
+        let Some((version, _, _)) = client.check_latest(ctx.manager.include_prerelease()) else {
+            out("无法获取最新版本信息。");
             return;
         };
-        if let Some(schema) = info.get("dbSchemaVersion").filter(|s| !s.is_null()) {
-            out(format!(
-                "最新 Pylai 版本: v{version}（dbSchemaVersion: {schema}）"
-            ));
-        } else {
-            out(format!("最新 Pylai 版本: v{version}"));
-        }
         let cur = ctx.state.version();
         if version_gt(&version, &cur) {
-            out(format!(
-                "> 当前已部署 v{cur}，可执行 `update --from-remote --yes` 升级。"
-            ));
+            out(format!("发现新版本: v{cur} → v{version}"));
         } else if version == cur {
-            out(format!("> 当前已是最新版本 v{cur}。"));
+            out(format!("已是最新版本 v{cur}。"));
         } else {
-            out(format!(
-                "> 当前部署 v{cur} 高于云端最新 v{version}（已回滚/领先）。"
-            ));
+            out(format!("当前 v{cur} 高于云端最新 v{version}。"));
         }
     }
 
@@ -1474,57 +1418,68 @@ impl UpdateService {
 
         let (version, arch) =
             parse_tar(&tar_path).unwrap_or_else(|| (ctx.state.version(), ctx.state.architecture()));
-        let image = ctx.docker.load_image_tar(&tar_path)?;
+        let total = if ctx.manager.auto_backup() { 5 } else { 4 };
+        let mut idx = 0usize;
+        let mut next = |name: &str| {
+            idx += 1;
+            (name.to_string(), idx, total)
+        };
+
+        let (n, i, t) = next("载入镜像");
+        let image = run_step(&n, i, t, || ctx.docker.load_image_tar(&tar_path))?;
 
         if ctx.manager.auto_backup() {
-            if ctx.docker.service_running("backend") {
-                out("==> 自动备份数据库...");
-                let mut backup_svc = BackupService::new(ctx);
-                if let Err(exc) = backup_svc.export() {
-                    out(format!(
-                        "[警告] 自动备份失败，已跳过（{exc}）。建议更新完成后立即手动备份。"
-                    ));
+            let (n, i, t) = next("备份数据库");
+            run_step(&n, i, t, || {
+                if ctx.docker.service_running("backend")
+                    && let Err(e) = BackupService::new(ctx).export()
+                {
+                    out(format!("警告: 自动备份失败已跳过（{e}）。"));
                 }
-            } else {
-                out("[警告] 后端未在运行（可能处于重启循环或已退出），已跳过自动备份。");
+                Ok(())
+            })?;
+        }
+
+        let (n, i, t) = next("预检与生成配置");
+        run_step(&n, i, t, || {
+            Self::preflight_config(&image)?;
+            ComposeConfig::regenerate(&image, Some(&ctx.manager))?;
+            ctx.docker
+                .validate_compose()
+                .map_err(|e| ManageError(format!("Compose 校验失败: {e}")))
+        })?;
+
+        let (n, i, t) = next("重启容器");
+        run_step(&n, i, t, || {
+            ctx.docker.compose(
+                &cmd(&["up", "-d", "--remove-orphans"]),
+                true,
+                Some(300),
+                None,
+            )
+        })?;
+
+        let (n, i, t) = next("健康检查");
+        run_step(&n, i, t, || {
+            if !ctx
+                .docker
+                .wait_healthy(ctx.state.api_port() as u16, None, 300)?
+            {
+                ctx.docker.dump_diagnostics(200)?;
+                return Err(ManageError("健康检查未通过。".to_string()));
             }
-        }
-
-        Self::preflight_config(&image)?;
-
-        ComposeConfig::regenerate(&image, Some(&ctx.manager))?;
-        ctx.docker
-            .validate_compose()
-            .map_err(|e| ManageError(format!("Compose 校验失败: {e}")))?;
-        ctx.docker.compose(
-            &cmd(&["up", "-d", "--remove-orphans"]),
-            true,
-            Some(300),
-            None,
-        )?;
-
-        if !ctx
-            .docker
-            .wait_healthy(ctx.state.api_port() as u16, None, 300)?
-        {
-            ctx.docker.dump_diagnostics(200)?;
-            return Err(ManageError(
-                "更新后健康检查未通过，请查看上方诊断。".to_string(),
-            ));
-        }
-        if !ctx.docker.service_running("nginx") {
-            ctx.docker.dump_diagnostics(200)?;
-            return Err(ManageError(
-                "更新后对外入口 Nginx 未运行：站点会返回 502，请查看上方诊断。".to_string(),
-            ));
-        }
-        verify_public_entry(ctx, None)?;
+            if !ctx.docker.service_running("nginx") {
+                ctx.docker.dump_diagnostics(200)?;
+                return Err(ManageError("Nginx 未运行。".to_string()));
+            }
+            verify_public_entry(ctx, None)
+        })?;
 
         ctx.state.set("version", json!(version));
         ctx.state.set("architecture", json!(arch));
         ctx.state.set("image", json!(image));
         ctx.state.save()?;
-        out("更新完成。");
+        out(format!("已更新到 v{version}。"));
         Ok(())
     }
 

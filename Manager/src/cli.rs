@@ -720,119 +720,128 @@ impl Menu {
             let newer_app =
                 self.ctx.state.installed() && version_gt(latest, &self.ctx.state.version());
             if newer_mgr || newer_app {
-                hint = format!(" · 有新版本 v{latest}");
+                hint = format!(" · 可更新至 v{latest}");
             }
         }
-        out(format!("\nPylai Manager {VERSION}{hint}"));
+        out(format!("ManagePylai {VERSION}{hint}"));
         if !self.ctx.state.installed() {
-            out("  未安装");
+            out("状态: 未安装");
             return;
         }
         let running = self.ctx.docker.service_running("backend");
         out(format!(
-            "  Pylai v{} · {} · {}",
+            "状态: v{} · {} · {}",
             self.ctx.state.version(),
             if running { "运行中" } else { "已停止" },
             self.ctx.state.public_url()
         ));
     }
 
-    fn read_choice() -> String {
+    fn read_choice() -> Option<String> {
         fmt_write("› ");
         let mut buf = String::new();
         match io::stdin().read_line(&mut buf) {
-            Ok(0) | Err(_) => {
-                out("\n已退出。");
-                std::process::exit(0);
+            Ok(0) => return None,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {
+                SIGINT_FLAG.store(false, std::sync::atomic::Ordering::SeqCst);
+                return Some(String::new());
             }
-            Ok(_) => buf.trim().to_lowercase(),
+            Err(_) => return None,
+            Ok(_) => {}
         }
+        Some(buf.trim().to_lowercase())
     }
 
     fn pause() {
-        fmt_write("\n按 Enter 继续");
-        let mut buf = String::new();
-        if io::stdin().read_line(&mut buf).unwrap_or(0) == 0 {
-            out("");
+        if !is_stdin_tty() || !is_stdout_tty() {
+            return;
         }
+        fmt_write("\n按 Enter 返回");
+        let mut buf = String::new();
+        let _ = io::stdin().read_line(&mut buf);
     }
 
-    /// 二级菜单骨架：返回用户选择的索引（0 起）；None 表示返回。
+    /// 二级菜单骨架：最多两层。重绘前清屏折叠上一次内容，b 返回，q 退出。
     fn submenu(&self, title: &str, labels: &[&str]) -> Option<usize> {
         loop {
+            clear_screen();
             self.print_header();
-            out(format!("\n? {title}"));
+            out(format!("\n{title}"));
             for (idx, label) in labels.iter().enumerate() {
                 out(format!("  {}. {label}", idx + 1));
             }
-            out("  b. 返回");
-            out("  q. 退出");
+            out("  b. 返回  q. 退出");
 
-            let choice = Self::read_choice();
+            let choice = Self::read_choice()?;
             match choice.as_str() {
-                "b" | "back" => return None,
+                "b" | "back" | "0" => return None,
                 "q" | "quit" | "exit" => std::process::exit(0),
-                _ => {}
+                "" => continue,
+                _ => {
+                    if let Ok(n) = choice.parse::<usize>()
+                        && (1..=labels.len()).contains(&n)
+                    {
+                        return Some(n - 1);
+                    }
+                    out("输入无效。");
+                }
             }
-            if let Ok(n) = choice.parse::<usize>()
-                && (1..=labels.len()).contains(&n)
-            {
-                return Some(n - 1);
-            }
-            out("! 选择无效。");
         }
     }
 
     fn run_action<F: FnOnce(&mut Self) -> MResult<()>>(&mut self, f: F) {
-        match f(self) {
-            Ok(()) => Self::pause(),
-            Err(e) => {
-                out(format!("! {e}"));
-                Self::pause();
-            }
+        out("");
+        if let Err(e) = f(self) {
+            out(format!("错误: {e}"));
         }
+        Self::pause();
     }
 
     fn run(&mut self) -> MResult<()> {
         daemon::ensure(&self.ctx);
         self.auto_check_notify();
         loop {
+            clear_screen();
             self.print_header();
-            out("\n? 选择操作");
+            out("\n主菜单");
             out("  1. 安装与更新");
-            out("  2. 服务");
+            out("  2. 服务与日志");
             out("  3. 配置");
             out("  4. 用户");
             out("  5. 数据与安全");
-            out("  6. 工具与设置");
+            out("  6. 设置");
             out("  q. 退出");
 
-            let choice = Self::read_choice();
-            if matches!(choice.as_str(), "q" | "quit" | "exit" | "0") {
-                return Ok(());
-            }
-            match choice.parse::<usize>() {
-                Ok(1) => self.m_install_update(),
-                Ok(2) => self.m_service(),
-                Ok(3) => self.m_config(),
-                Ok(4) => {
+            let choice = match Self::read_choice() {
+                Some(c) => c,
+                None => return Ok(()),
+            };
+            match choice.as_str() {
+                "q" | "quit" | "exit" | "0" => return Ok(()),
+                "1" => self.m_install_update(),
+                "2" => self.m_service(),
+                "3" => self.m_config(),
+                "4" => {
                     if let Err(e) = self.ctx.require_running("backend") {
-                        out(format!("! {e}"));
+                        out(format!("错误: {e}"));
                         Self::pause();
                     } else {
                         self.m_users();
                     }
                 }
-                Ok(5) => {
+                "5" => {
                     if let Err(e) = self.ctx.require_installed() {
-                        out(format!("! {e}"));
+                        out(format!("错误: {e}"));
                         Self::pause();
                     } else {
                         self.m_data_security();
                     }
                 }
-                Ok(6) => self.m_tools(),
-                _ => out("! 选择无效。"),
+                "6" => self.m_tools(),
+                _ => {
+                    out("输入无效。");
+                    Self::pause();
+                }
             }
         }
     }
@@ -842,21 +851,18 @@ impl Menu {
             return;
         }
         let client = ReleaseClient::new(&self.ctx.manager);
-        let Some((version, _, info)) = client.check_latest() else {
+        let Some((version, _, _)) = client.check_latest(self.ctx.manager.include_prerelease())
+        else {
             return;
         };
         let mut notices: Vec<String> = Vec::new();
         if version_gt(&version, VERSION)
             && self.ctx.manager.skip_version().as_deref() != Some(version.as_str())
         {
-            notices.push(format!("ManagePylai {version}"));
+            notices.push(format!("ManagePylai v{version}"));
         }
         if self.ctx.state.installed() && version_gt(&version, &self.ctx.state.version()) {
-            let mut app = format!("Pylai {version}");
-            if let Some(schema) = info.get("dbSchemaVersion").filter(|s| s.is_string()) {
-                app.push_str(&format!(" (schema {})", schema.as_str().unwrap_or("")));
-            }
-            notices.push(app);
+            notices.push(format!("Pylai v{version}"));
         }
         if !notices.is_empty() {
             if self.ctx.state.installed() {
@@ -864,14 +870,14 @@ impl Menu {
                 self.ctx.state.set("latest_check_at", json!(utc_now_iso()));
                 let _ = self.ctx.state.save();
             }
-            out(format!("更新可用: {}", notices.join("；")));
+            out(format!("发现新版本: {}", notices.join("、")));
         }
     }
 
     fn m_install_update(&mut self) {
         loop {
             let labels: Vec<&str> = if self.ctx.state.installed() {
-                vec!["更新 Pylai", "检查更新", "卸载 Pylai"]
+                vec!["在线更新", "本地包更新", "检查更新", "卸载"]
             } else {
                 vec!["安装 Pylai", "迁入安装"]
             };
@@ -881,7 +887,8 @@ impl Menu {
             if self.ctx.state.installed() {
                 match choice {
                     0 => self.run_action(|m| UpdateService::update_interactive(&mut m.ctx)),
-                    1 => self.run_action(|m| {
+                    1 => self.run_action(|m| UpdateService::update_local(&mut m.ctx)),
+                    2 => self.run_action(|m| {
                         UpdateService::check_manager_update(&m.ctx)?;
                         UpdateService::check_app_update(&m.ctx);
                         Ok(())
@@ -896,57 +903,109 @@ impl Menu {
                     _ => self.run_action(|m| InstallService::install_interactive(&mut m.ctx, true)),
                 }
             }
-            // state 可能已变化，重读
             self.ctx.state = State::new();
         }
     }
 
     fn m_service(&mut self) {
         loop {
-            let mut labels = vec!["查看状态"];
-            if self.ctx.state.installed() {
-                labels.extend([
-                    "启动服务",
+            let labels: Vec<&str> = if self.ctx.state.installed() {
+                vec![
+                    "状态",
+                    "启动",
                     "停止",
                     "重启",
-                    "手动拉起服务",
-                    "直接操作容器",
+                    "跟踪全部日志",
+                    "跟踪单个服务日志",
+                    "查看最近日志",
+                    "日志诊断",
                     "组件管理",
-                    "日志",
-                ]);
-            }
-            let Some(choice) = self.submenu("服务", &labels) else {
+                    "容器命令",
+                ]
+            } else {
+                vec!["状态"]
+            };
+            let Some(choice) = self.submenu("服务与日志", &labels) else {
                 break;
             };
             if choice == 0 {
                 self.run_action(|m| service_action(&m.ctx, ServiceAction::Status));
-            } else if !self.ctx.state.installed() {
-                continue;
-            } else {
+            } else if self.ctx.state.installed() {
                 match choice {
                     1 => self.run_action(|m| service_action(&m.ctx, ServiceAction::Start)),
                     2 => self.run_action(|m| service_action(&m.ctx, ServiceAction::Stop)),
                     3 => self.run_action(|m| service_action(&m.ctx, ServiceAction::Restart)),
                     4 => self.run_action(|m| {
-                        converge_stack(&m.ctx, 300)?;
-                        Ok(())
+                        m.ctx
+                            .docker
+                            .view_logs("200", true, &[], false, None, None, None)
                     }),
                     5 => self.run_action(|m| {
-                        let raw = ask("docker compose 参数", Some("ps -a"), false, false);
-                        let argv = shlex_split(&raw);
-                        if argv.is_empty() {
-                            out("已取消。");
-                            return Ok(());
+                        let default = m.last_log_service();
+                        let mut labels = Vec::new();
+                        let mut values = Vec::new();
+                        let mut default_idx = 0usize;
+                        for (i, (label, svc)) in LOG_SERVICES.iter().enumerate() {
+                            if *svc == default {
+                                default_idx = i;
+                            }
+                            labels.push(format!("{label} ({})", m.ctx.docker.service_status(svc)));
+                            values.push(svc.to_string());
                         }
-                        let code = m.ctx.docker.compose_passthrough(&argv)?;
-                        if code != 0 {
-                            out(format!("docker compose 退出码: {code}"));
+                        if let Some(idx) = choose_index("选择服务", &labels, default_idx, false)
+                        {
+                            let svc = values[idx].clone();
+                            m.ctx.state.set("logs_last_service", json!(svc));
+                            let _ = m.ctx.state.save();
+                            m.ctx.docker.view_logs(
+                                "200",
+                                true,
+                                std::slice::from_ref(&svc),
+                                false,
+                                None,
+                                None,
+                                None,
+                            )?;
                         }
                         Ok(())
                     }),
-                    6 => self.run_action(|m| ComponentService::new(&mut m.ctx).manage()),
-                    7 => self.m_logs_menu(),
-                    _ => {}
+                    6 => self.run_action(|m| {
+                        let mut labels = vec!["全部服务".to_string()];
+                        for (label, _) in LOG_SERVICES {
+                            labels.push(label.to_string());
+                        }
+                        if let Some(idx) = choose_index("选择服务", &labels, 0, false) {
+                            let svcs: Vec<String> = if idx == 0 {
+                                Vec::new()
+                            } else {
+                                vec![LOG_SERVICES[idx - 1].1.to_string()]
+                            };
+                            m.ctx
+                                .docker
+                                .view_logs("200", false, &svcs, false, None, None, None)?;
+                        }
+                        Ok(())
+                    }),
+                    7 => self.run_action(|m| {
+                        m.logs_summary();
+                        Ok(())
+                    }),
+                    8 => self.run_action(|m| {
+                        ComponentService::new(&mut m.ctx).manage()?;
+                        m.ctx.state = State::new();
+                        Ok(())
+                    }),
+                    _ => self.run_action(|m| {
+                        let raw = ask("docker compose 参数", Some("ps -a"), false, false);
+                        let argv = shlex_split(&raw);
+                        if !argv.is_empty() {
+                            let code = m.ctx.docker.compose_passthrough(&argv)?;
+                            if code != 0 {
+                                out(format!("退出码: {code}"));
+                            }
+                        }
+                        Ok(())
+                    }),
                 }
             }
             self.ctx.state = State::new();
@@ -967,104 +1026,14 @@ impl Menu {
         }
     }
 
-    fn choose_log_service(&self, title: &str) -> Option<String> {
-        let default = self.last_log_service();
-        let mut options: Vec<(String, String)> = vec![("全部服务".to_string(), "all".to_string())];
-        for (label, svc) in LOG_SERVICES {
-            let status = self.ctx.docker.service_status(svc);
-            let mark = if svc == default { "（默认）" } else { "" };
-            options.push((format!("{label}（{status}）{mark}"), svc.to_string()));
-        }
-        self.print_header();
-        out(format!("\n? {title}"));
-        for (idx, (label, _)) in options.iter().enumerate() {
-            out(format!("  {}. {label}", idx + 1));
-        }
-        out("  b. 返回");
-        let choice = Self::read_choice();
-        if matches!(choice.as_str(), "b" | "back") {
-            return None;
-        }
-        if matches!(choice.as_str(), "q" | "quit" | "exit") {
-            std::process::exit(0);
-        }
-        if choice.is_empty() {
-            return Some(default);
-        }
-        if let Ok(n) = choice.parse::<usize>()
-            && (1..=options.len()).contains(&n)
-        {
-            return Some(options[n - 1].1.clone());
-        }
-        out("! 选择无效。");
-        None
-    }
-
-    fn m_logs_menu(&mut self) {
-        while let Some(choice) = self.submenu("日志", &["实时跟踪", "最近日志", "诊断摘要"])
-        {
-            match choice {
-                0 => {
-                    while let Some(service) = self.choose_log_service("实时跟踪 · 选择服务")
-                    {
-                        if service != "all" {
-                            self.ctx.state.set("logs_last_service", json!(service));
-                            let _ = self.ctx.state.save();
-                        }
-                        let svcs = if service == "all" {
-                            Vec::new()
-                        } else {
-                            vec![service.clone()]
-                        };
-                        if let Err(e) = self
-                            .ctx
-                            .docker
-                            .view_logs("200", true, &svcs, false, None, None, None)
-                        {
-                            out(format!("! {e}"));
-                        }
-                    }
-                }
-                1 => {
-                    while let Some(service) = self.choose_log_service("最近日志 · 选择服务")
-                    {
-                        if service != "all" {
-                            self.ctx.state.set("logs_last_service", json!(service));
-                            let _ = self.ctx.state.save();
-                        }
-                        let svcs = if service == "all" {
-                            Vec::new()
-                        } else {
-                            vec![service.clone()]
-                        };
-                        if let Err(e) = self
-                            .ctx
-                            .docker
-                            .view_logs("200", false, &svcs, false, None, None, None)
-                        {
-                            out(format!("! {e}"));
-                        }
-                        Self::pause();
-                    }
-                }
-                _ => self.run_action(|m| {
-                    m.logs_summary();
-                    Ok(())
-                }),
-            }
-        }
-    }
-
     fn logs_summary(&self) {
-        out("\n诊断摘要");
         let mut total = 0usize;
         static ERR_RE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
             Regex::new(r"(?i)error|exception|warning|fatal|failed|crit").unwrap()
         });
         for (label, svc) in LOG_SERVICES {
             let status = self.ctx.docker.service_status(svc);
-            let warn = if status == "running" { "" } else { " ⚠" };
-            out(format!("  {label}（{svc}）: {status}{warn}"));
+            out(format!("{label}: {status}"));
             let text = self
                 .ctx
                 .docker
@@ -1076,8 +1045,9 @@ impl Menu {
             if !hits.is_empty() {
                 total += hits.len();
                 out(format!(
-                    "    最近 error/warning {} 条，末尾 5 条：",
-                    hits.len()
+                    "  异常 {} 条，最近 {} 条:",
+                    hits.len(),
+                    hits.len().min(5)
                 ));
                 for line in hits
                     .iter()
@@ -1087,24 +1057,20 @@ impl Menu {
                     .into_iter()
                     .rev()
                 {
-                    out(format!("      {}", redact_log_line(line)));
+                    out(format!("  {}", redact_log_line(line)));
                 }
-            } else {
-                out("    最近日志无 error/warning");
             }
         }
-        if total > 0 {
-            out(format!(
-                "\n共 {total} 条 error/warning，可用「最近日志」查看完整上下文。"
-            ));
+        out(if total > 0 {
+            format!("共 {total} 条异常记录。")
         } else {
-            out("\n未发现明显异常。");
-        }
+            "未发现明显异常。".to_string()
+        });
     }
 
     fn m_config(&mut self) {
         loop {
-            let mut labels = vec!["查看配置（脱敏）", "校验配置"];
+            let mut labels = vec!["查看配置", "校验配置"];
             if self.ctx.state.installed() {
                 labels.extend([
                     "网页编辑",
@@ -1139,15 +1105,15 @@ impl Menu {
         loop {
             let labels = [
                 "用户列表",
-                "查看用户详情",
+                "用户详情",
                 "创建用户",
-                "软删除用户",
-                "硬删除用户（不可恢复）",
-                "修改用户密码",
-                "移除 TOTP 认证器",
-                "设置用户组",
-                "设置用户状态",
-                "吊销用户全部会话",
+                "软删除",
+                "永久删除",
+                "重置密码",
+                "移除 TOTP",
+                "修改用户组",
+                "修改状态",
+                "吊销全部会话",
             ];
             let Some(choice) = self.submenu("用户", &labels) else {
                 break;
@@ -1173,17 +1139,21 @@ impl Menu {
     fn m_data_security(&mut self) {
         loop {
             let mut labels = vec![
-                "创建数据库备份",
-                "恢复数据库备份",
-                "查看备份",
-                "迁出完整数据",
-                "迁移包管理",
+                "备份数据库",
+                "恢复数据库",
+                "备份列表",
+                "迁出迁移包",
+                "迁移包列表",
+                "开放迁移包下载",
+                "查看下载服务",
+                "停止下载服务",
+                "清理迁移包",
             ];
             let backend_running = self.ctx.docker.service_running("backend");
             if backend_running {
                 labels.extend([
-                    "签名密钥状态",
-                    "轮换签名密钥",
+                    "密钥状态",
+                    "轮换密钥",
                     "数据库迁移状态",
                     "执行 db bootstrap",
                 ]);
@@ -1196,17 +1166,39 @@ impl Menu {
                 1 => self.run_action(|m| BackupService::new(&mut m.ctx).restore_interactive()),
                 2 => self.run_action(|m| BackupService::new(&mut m.ctx).list_backups()),
                 3 => self.run_action(|m| mpi::export_interactive(&m.ctx)),
-                4 => self.m_migrate_packages(),
-                5 if backend_running => {
+                4 => self.run_action(|_| {
+                    mpi::print_packages();
+                    Ok(())
+                }),
+                5 => self.run_action(|m| mpi::serve(&m.ctx, None, "127.0.0.1", 0, 30)),
+                6 => self.run_action(|_| {
+                    mpi::serve_status();
+                    Ok(())
+                }),
+                7 => self.run_action(|_| {
+                    mpi::stop_serving();
+                    Ok(())
+                }),
+                8 => self.run_action(|_| {
+                    if !mpi::has_packages() {
+                        out("没有迁移包。");
+                        return Ok(());
+                    }
+                    if confirm_danger("删除全部迁移包。", "DELETE") {
+                        mpi::clean_packages();
+                    }
+                    Ok(())
+                }),
+                9 if backend_running => {
                     self.run_action(|m| SecurityService::new(&m.ctx).key_status())
                 }
-                6 if backend_running => {
+                10 if backend_running => {
                     self.run_action(|m| SecurityService::new(&m.ctx).key_rotate())
                 }
-                7 if backend_running => {
+                11 if backend_running => {
                     self.run_action(|m| SecurityService::new(&m.ctx).db_status())
                 }
-                8 if backend_running => {
+                12 if backend_running => {
                     self.run_action(|m| SecurityService::new(&m.ctx).db_bootstrap())
                 }
                 _ => {}
@@ -1214,65 +1206,26 @@ impl Menu {
         }
     }
 
-    fn m_migrate_packages(&mut self) {
-        while let Some(choice) = self.submenu(
-            "迁移包",
-            &[
-                "查看迁移包",
-                "提供下载服务",
-                "查看下载服务",
-                "停止下载服务",
-                "清理全部迁移包",
-            ],
-        ) {
-            self.run_action(|m| match choice {
-                0 => {
-                    mpi::print_packages();
-                    Ok(())
-                }
-                1 => mpi::serve(&m.ctx, None, "127.0.0.1", 0, 30),
-                2 => {
-                    mpi::serve_status();
-                    Ok(())
-                }
-                3 => {
-                    mpi::stop_serving();
-                    Ok(())
-                }
-                _ => {
-                    if !mpi::has_packages() {
-                        out("没有可清理的迁移包。");
-                        return Ok(());
-                    }
-                    if !confirm_danger("将删除 ~/.pylai/mpi 下的全部迁移包。", "DELETE")
-                    {
-                        out("已取消。");
-                        return Ok(());
-                    }
-                    mpi::clean_packages();
-                    Ok(())
-                }
-            });
-        }
-    }
-
     fn m_tools(&mut self) {
         loop {
+            let daemon_label = if daemon::is_running() {
+                "常驻更新服务 (运行中，点此停止)"
+            } else {
+                "常驻更新服务 (已停止，点此启动)"
+            };
             let labels = [
-                "检查并更新管理工具",
-                "查看管理工具设置",
-                "修改镜像源",
+                "更新管理工具",
+                "查看设置",
+                "镜像源",
                 "自动检查更新",
                 "自动更新",
-                "检查间隔（分钟）",
-                "包含预发布版本",
-                "下载缓存目录",
-                "更新前自动备份",
-                "常驻进程状态",
-                "启动常驻进程",
-                "停止常驻进程",
+                "检查间隔",
+                "包含测试版",
+                "下载目录",
+                "更新前备份",
+                daemon_label,
             ];
-            let Some(choice) = self.submenu("工具与设置", &labels) else {
+            let Some(choice) = self.submenu("设置", &labels) else {
                 break;
             };
             self.run_action(|m| match choice {
@@ -1283,12 +1236,11 @@ impl Menu {
                         ManagerConfig::new(Some(m.ctx.manager.path.clone())),
                     );
                     if let Some((version, _)) = updater.check() {
-                        out(format!("可更新到 ManagePylai {version}"));
-                        if ask_bool("现在更新？", true) {
+                        if ask_bool(&format!("更新管理工具到 v{version}？"), true) {
                             updater.update(false, false, None, None)?;
                         }
                     } else {
-                        out("当前已是最新版本，或暂时无法获取版本信息。");
+                        out("已是最新版本。");
                     }
                     Ok(())
                 }
@@ -1300,12 +1252,13 @@ impl Menu {
                 6 => SettingsService::new(&mut m.ctx).change_include_prerelease(),
                 7 => SettingsService::new(&mut m.ctx).change_download_dir(),
                 8 => SettingsService::new(&mut m.ctx).change_auto_backup(),
-                9 => {
-                    daemon::status(&m.ctx);
-                    Ok(())
+                _ => {
+                    if daemon::is_running() {
+                        daemon::stop(&m.ctx)
+                    } else {
+                        daemon::start(&m.ctx)
+                    }
                 }
-                10 => daemon::start(&m.ctx),
-                _ => daemon::stop(&m.ctx),
             });
         }
     }

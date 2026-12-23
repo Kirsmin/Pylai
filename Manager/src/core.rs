@@ -251,6 +251,177 @@ pub fn fmt_write(s: &str) {
     let _ = stdout.flush();
 }
 
+pub fn is_stdout_tty() -> bool {
+    unsafe { libc::isatty(libc::STDOUT_FILENO) == 1 }
+}
+
+pub fn is_stdin_tty() -> bool {
+    unsafe { libc::isatty(libc::STDIN_FILENO) == 1 }
+}
+
+/// 菜单重绘前清空当前屏幕（保留终端滚动缓冲区之外的历史，避免菜单反复堆叠膨胀）。
+pub fn clear_screen() {
+    if is_stdout_tty() && is_stdin_tty() {
+        fmt_write("\x1b[H\x1b[2J");
+    }
+}
+
+pub fn human_bytes(n: u64) -> String {
+    const UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
+    let mut v = n as f64;
+    for u in UNITS {
+        if v < 1024.0 || u == "GB" {
+            return if u == "B" {
+                format!("{n} B")
+            } else {
+                format!("{v:.1} {u}")
+            };
+        }
+        v /= 1024.0;
+    }
+    format!("{n} B")
+}
+
+/// 轻量字节进度条：TTY 原地刷新，非 TTY 每 20% 打一行；小于 512KB 的文件不启用。
+pub struct Progress {
+    label: String,
+    total: u64,
+    start: Instant,
+    last_draw: Instant,
+    tty: bool,
+    active: bool,
+    milestone: u64,
+}
+
+impl Progress {
+    pub fn new(label: &str, total: u64) -> Self {
+        let tty = is_stdout_tty();
+        let active = total >= 512 * 1024;
+        let mut p = Progress {
+            label: label.to_string(),
+            total,
+            start: Instant::now(),
+            last_draw: Instant::now() - Duration::from_secs(1),
+            tty,
+            active,
+            milestone: 0,
+        };
+        p.draw(0, true);
+        p
+    }
+
+    pub fn set(&mut self, done: u64) {
+        self.draw(done, false);
+    }
+
+    fn draw(&mut self, done: u64, force: bool) {
+        if !self.active || self.total == 0 {
+            return;
+        }
+        let pct = (done as f64 * 100.0 / self.total as f64).min(100.0);
+        if self.tty {
+            if !force && done < self.total && self.last_draw.elapsed() < Duration::from_millis(100)
+            {
+                return;
+            }
+            let filled = ((pct / 5.0).round() as usize).min(20);
+            let bar = format!("{}{}", "█".repeat(filled), "░".repeat(20 - filled));
+            let secs = self.start.elapsed().as_secs_f64().max(0.001);
+            let speed = (done as f64 / secs) as u64;
+            fmt_write(&format!(
+                "\r\x1b[K{} {bar} {pct:5.1}%  {}/{}  {}/s",
+                self.label,
+                human_bytes(done),
+                human_bytes(self.total),
+                human_bytes(speed)
+            ));
+            self.last_draw = Instant::now();
+        } else {
+            let m = (pct as u64) / 20;
+            if m > self.milestone || done >= self.total {
+                self.milestone = m;
+                out(format!("{} {}%", self.label, m.min(5) * 20));
+            }
+        }
+    }
+
+    pub fn finish(mut self, msg: &str) {
+        if self.active && self.tty {
+            fmt_write("\r\x1b[K");
+        }
+        self.active = false;
+        if !msg.is_empty() {
+            out(msg);
+        }
+    }
+
+    pub fn clear(mut self) {
+        if self.active && self.tty {
+            fmt_write("\r\x1b[K");
+        }
+        self.active = false;
+    }
+}
+
+/// 统一步骤进度前缀：`[i/n] name`
+pub fn step_line(idx: usize, total: usize, name: &str) {
+    out(format!("[{idx}/{total}] {name}"));
+}
+
+/// 统一编号选择器：回车取 default（0 起），b 返回 None，q 按 allow_quit 退出进程或取消。
+pub fn choose_index(
+    title: &str,
+    labels: &[String],
+    default: usize,
+    allow_quit: bool,
+) -> Option<usize> {
+    out(format!("\n{title}"));
+    for (i, label) in labels.iter().enumerate() {
+        out(format!("  {}. {label}", i + 1));
+    }
+    out(if allow_quit {
+        "  b. 返回  q. 退出"
+    } else {
+        "  b. 取消"
+    });
+    loop {
+        fmt_write("› ");
+        let mut buf = String::new();
+        match io::stdin().read_line(&mut buf) {
+            Ok(0) => return None,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {
+                SIGINT_FLAG.store(false, Ordering::SeqCst);
+                continue;
+            }
+            Err(_) => return None,
+            Ok(_) => {}
+        }
+        let raw = buf.trim().to_lowercase();
+        match raw.as_str() {
+            "b" | "back" => return None,
+            "q" | "quit" | "exit" => {
+                if allow_quit {
+                    std::process::exit(0);
+                }
+                return None;
+            }
+            "" => {
+                if default < labels.len() {
+                    return Some(default);
+                }
+            }
+            _ => {
+                if let Ok(n) = raw.parse::<usize>()
+                    && (1..=labels.len()).contains(&n)
+                {
+                    return Some(n - 1);
+                }
+            }
+        }
+        out("输入无效。");
+    }
+}
+
 /// epoch 秒 → `%Y-%m-%dT%H:%M:%SZ`（UTC）
 pub fn fmt_iso(epoch_secs: i64) -> String {
     let days = epoch_secs.div_euclid(86400);
@@ -864,10 +1035,10 @@ fn read_line_secret(prompt: &str) -> String {
 
 pub fn ask(prompt: &str, default: Option<&str>, secret: bool, allow_blank: bool) -> String {
     let default_hint = match default {
-        Some(d) if !d.is_empty() => format!(" ({d})"),
+        Some(d) if !d.is_empty() => format!(" [{d}]"),
         _ => String::new(),
     };
-    let prompt_line = format!("? {prompt}{default_hint} › ");
+    let prompt_line = format!("{prompt}{default_hint} › ");
     loop {
         let raw = if secret {
             read_line_secret(&prompt_line)
@@ -885,14 +1056,14 @@ pub fn ask(prompt: &str, default: Option<&str>, secret: bool, allow_blank: bool)
         if allow_blank {
             return String::new();
         }
-        out("! 该项不能为空。");
+        out("不能为空。");
     }
 }
 
 pub fn ask_bool(prompt: &str, default: bool) -> bool {
     let hint = if default { "Y/n" } else { "y/N" };
     loop {
-        fmt_write(&format!("? {prompt} ({hint}) › "));
+        fmt_write(&format!("{prompt} ({hint}) › "));
         let raw = read_line_or_exit().trim().to_lowercase();
         if raw.is_empty() {
             return default;
@@ -900,7 +1071,7 @@ pub fn ask_bool(prompt: &str, default: bool) -> bool {
         match raw.as_str() {
             "y" | "yes" | "1" | "true" => return true,
             "n" | "no" | "0" | "false" => return false,
-            _ => out("! 请输入 y 或 n。"),
+            _ => out("请输入 y 或 n。"),
         }
     }
 }
@@ -913,7 +1084,7 @@ pub fn ask_int(prompt: &str, default: i64, minimum: i64, maximum: i64) -> i64 {
         {
             return value;
         }
-        out(format!("! 请输入 {minimum}-{maximum} 之间的数字。"));
+        out(format!("请输入 {minimum}-{maximum} 之间的数字。"));
     }
 }
 
@@ -3355,39 +3526,13 @@ fn choose_path(options: &[(String, PathBuf)], prompt: &str) -> MResult<PathBuf> 
     }
 }
 
-/// 与 Python choose() 相同的编号选择交互（泛型版）。
 pub fn choose<T: Clone>(options: &[(String, T)], prompt: &str) -> Option<T> {
     if options.is_empty() {
-        out("! 没有可选项。");
+        out("没有可选项。");
         return None;
     }
-    loop {
-        out(format!("? {prompt}"));
-        for (index, (label, _)) in options.iter().enumerate() {
-            out(format!("  {}. {label}", index + 1));
-        }
-        fmt_write("› ");
-        let mut raw = String::new();
-        match io::stdin().read_line(&mut raw) {
-            Ok(0) | Err(_) => {
-                out("");
-                return None;
-            }
-            Ok(_) => {}
-        }
-        let raw = raw.trim();
-        let selected = if raw.is_empty() {
-            "1".to_string()
-        } else {
-            raw.to_string()
-        };
-        if let Ok(index) = selected.parse::<usize>()
-            && (1..=options.len()).contains(&index)
-        {
-            return Some(options[index - 1].1.clone());
-        }
-        out("! 选择无效。");
-    }
+    let labels: Vec<String> = options.iter().map(|(l, _)| l.clone()).collect();
+    choose_index(prompt, &labels, 0, false).map(|i| options[i].1.clone())
 }
 
 pub fn generate_host_nginx_template(state: &State) -> MResult<PathBuf> {

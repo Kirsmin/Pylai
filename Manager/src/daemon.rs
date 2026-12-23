@@ -55,7 +55,7 @@ pub fn check_once(ctx: &AppContext) {
     let mut state = State::new();
     let client = ReleaseClient::new(&manager);
 
-    let Some((version, _, _)) = client.check_latest() else {
+    let Some((version, _, _)) = client.check_latest(manager.include_prerelease()) else {
         log("检查失败：无法获取远端版本信息。");
         return;
     };

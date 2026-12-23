@@ -488,7 +488,7 @@ impl<'a> MpiExporter<'a> {
     }
 
     fn step_prefix(index: usize, total: usize, label: &str) {
-        fmt_write(&format!("  {index}/{total} {label} ... "));
+        step_line(index, total, label);
     }
 
     fn export_inner(
@@ -524,7 +524,7 @@ impl<'a> MpiExporter<'a> {
             Self::step_prefix(5, 6, "收集日志");
             self.collect_logs(&plain, full_logs)?
         } else {
-            out("  5/6 跳过日志");
+            step_line(5, 6, "跳过日志");
             Vec::new()
         };
 
@@ -951,9 +951,25 @@ pub fn download_package(url: &str, dest: &Path, sha256_expected: Option<&str>) -
             .get(url)
             .call()
             .map_err(|e| ManageError(e.to_string()))?;
+        let total = resp
+            .header("Content-Length")
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(0);
+        let mut bar = Progress::new("下载迁移包", total);
         let mut file = fs::File::create(dest)?;
         let mut reader = resp.into_reader();
-        io::copy(&mut reader, &mut file)?;
+        let mut buf = vec![0u8; 1024 * 1024];
+        let mut done = 0u64;
+        loop {
+            let n = reader.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            file.write_all(&buf[..n])?;
+            done += n as u64;
+            bar.set(done);
+        }
+        bar.finish(&format!("迁移包下载完成（{}）。", human_bytes(total)));
         Ok(())
     })();
 

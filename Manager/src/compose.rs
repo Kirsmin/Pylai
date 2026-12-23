@@ -908,72 +908,54 @@ impl DockerCompose {
     ) -> MResult<bool> {
         let url = format!("http://127.0.0.1:{api_port}/health/ready");
         let start = Instant::now();
-        let mut warned = false;
-        let mut last_warn = start;
         let deadline = timeout.map(|t| start + Duration::from_secs(t));
-        let mut attempt = 0u64;
+        let tty = is_stdout_tty();
+        let mut last_log = 0u64;
 
         loop {
-            attempt += 1;
             let elapsed = start.elapsed().as_secs();
             let (status, body) = probe_http_body(&url, 3);
+            let code = status
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| "无响应".into());
             if status == Some(200) {
-                if elapsed > 5 {
-                    out(format!("[就绪] 健康检查通过（耗时 {elapsed}s）"));
+                if tty {
+                    fmt_write("\r\x1b[K");
                 }
+                out(format!("后端已就绪（耗时 {elapsed}s）。"));
                 return Ok(true);
             }
-            let status_str = status
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| "None".to_string());
             if self.service_status("backend") != "running" {
-                out(format!(
-                    "[失败] 后端容器已退出（已等待 {elapsed}s，最后健康检查 status={status_str}）。"
-                ));
+                if tty {
+                    fmt_write("\r\x1b[K");
+                }
+                out(format!("后端容器已退出（等待 {elapsed}s）。"));
                 if !body.is_empty() {
-                    out(format!("  health body: {}", &body[..body.len().min(300)]));
+                    out(&body[..body.len().min(300)]);
                 }
                 return Ok(false);
             }
             if let Some(dl) = deadline
                 && Instant::now() >= dl
             {
+                if tty {
+                    fmt_write("\r\x1b[K");
+                }
                 out(format!(
-                    "[超时] 健康检查 {}s 内未通过（最后 status={status_str}）。",
+                    "健康检查超时（{}s，最后状态 {code}）。",
                     timeout.unwrap_or(0)
                 ));
-                if !body.is_empty() {
-                    out(format!("  health body: {}", &body[..body.len().min(300)]));
-                }
                 return Ok(false);
             }
 
-            if !warned && elapsed >= warn_after {
-                out(format!(
-                    "[警告] 当前步骤超过5分钟无响应（已等待 {elapsed}s，最后 status={status_str}），仍在等待…"
-                ));
-                if !body.is_empty() {
-                    out(format!("  详情: {}", &body[..body.len().min(300)]));
-                }
-                warned = true;
-                last_warn = Instant::now();
-            } else if warned && last_warn.elapsed() >= Duration::from_secs(60) {
-                out(format!(
-                    "[等待] 仍未就绪，已等待 {elapsed}s（最后 status={status_str}）…"
-                ));
-                last_warn = Instant::now();
-            } else if attempt.is_multiple_of(5) && elapsed < warn_after {
-                let s = if status_str == "None" {
-                    "unreachable"
-                } else {
-                    &status_str
-                };
-                out(format!(
-                    "[等待] 后端启动中… 已等待 {elapsed}s（health status={s}）"
-                ));
+            if tty {
+                fmt_write(&format!("\r\x1b[K等待服务就绪... {elapsed}s ({code})"));
+            } else if (elapsed >= warn_after || elapsed - last_log >= 30) && elapsed != last_log {
+                out(format!("等待服务就绪... {elapsed}s ({code})"));
+                last_log = elapsed;
             }
 
-            thread::sleep(Duration::from_secs(3));
+            thread::sleep(Duration::from_secs(1));
         }
     }
 }

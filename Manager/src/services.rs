@@ -981,7 +981,7 @@ impl<'a> SettingsService<'a> {
             manager.check_interval_minutes()
         ));
         out(format!(
-            "  预发布版本    {}",
+            "  测试版本      {}",
             if manager.include_prerelease() {
                 "包含"
             } else {
@@ -1076,14 +1076,14 @@ impl<'a> SettingsService<'a> {
 
     pub fn change_include_prerelease(&mut self) -> MResult<()> {
         let enabled = ask_bool(
-            "版本列表是否包含预发布版本？",
+            "更新时包含测试版本？",
             self.ctx.manager.include_prerelease(),
         );
         self.ctx.manager.set_include_prerelease(enabled)?;
         out(if enabled {
-            "版本列表已包含预发布版本。"
+            "已开启：更新包含测试版本。"
         } else {
-            "版本列表只显示正式版本。"
+            "已关闭：仅更新稳定版本。"
         });
         Ok(())
     }
@@ -1232,7 +1232,7 @@ fn select_components(current: &BTreeMap<String, bool>) -> Option<BTreeMap<String
 
         let mut index = 0usize;
         let mut printed = 0usize;
-        out("\n? 组件管理（↑↓ 选择 · Space 开关 · Enter 确认 · Esc 取消）");
+        out("\n组件管理（↑↓ 选择 · 空格开关 · Enter 确认 · Esc 取消）");
         loop {
             let mut body = component_lines(&states, index);
             body.push(String::new());
