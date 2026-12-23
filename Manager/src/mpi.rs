@@ -482,7 +482,11 @@ impl<'a> MpiExporter<'a> {
 
         let work = std::env::temp_dir().join(format!("pylai-mpi-{}", token_hex(6)));
         fs::create_dir_all(&work)?;
+        let mut scope = crate::tui::start_task_scope("导出迁移包");
         let result = self.export_inner(&work, output, include_logs, full_logs, &password);
+        if let Some(s) = &mut scope {
+            s.close(result.is_ok());
+        }
         let _ = fs::remove_dir_all(&work);
         result
     }
@@ -955,25 +959,36 @@ pub fn download_package(url: &str, dest: &Path, sha256_expected: Option<&str>) -
             .header("Content-Length")
             .and_then(|v| v.parse::<u64>().ok())
             .unwrap_or(0);
-        let mut bar = Progress::new("下载迁移包", total);
+        let mut bar = if total > 0 {
+            Progress::new("下载迁移包", total)
+        } else {
+            Progress::new_indeterminate("下载迁移包")
+        };
+        let mut downloaded = 0u64;
         let mut file = fs::File::create(dest)?;
         let mut reader = resp.into_reader();
         let mut buf = vec![0u8; 1024 * 1024];
-        let mut done = 0u64;
         loop {
+            if SIGINT_FLAG.load(Ordering::SeqCst) {
+                return Err(ManageError("下载已被 Ctrl+C 中断。".to_string()));
+            }
             let n = reader.read(&mut buf)?;
             if n == 0 {
                 break;
             }
             file.write_all(&buf[..n])?;
-            done += n as u64;
-            bar.set(done);
+            downloaded += n as u64;
+            bar.set(downloaded);
         }
-        bar.finish(&format!("迁移包下载完成（{}）。", human_bytes(total)));
+        bar.finish(&format!("迁移包下载完成（{}）。", human_bytes(downloaded)));
         Ok(())
     })();
 
     if let Err(first_err) = pull_result {
+        if SIGINT_FLAG.swap(false, Ordering::SeqCst) {
+            let _ = fs::remove_file(dest);
+            return Err(ManageError("下载迁移包已被 Ctrl+C 中断。".to_string()));
+        }
         // 自签 https 证书降级：尝试 curl -k
         if which("curl").is_some() && url.starts_with("https://") {
             out("[警告] 直连失败（自签证书或网络异常？），尝试 curl -k 不校验证书下载。");
@@ -1427,6 +1442,7 @@ impl<'a> MpiImporter<'a> {
         target_url: &str,
         source_url: &str,
     ) -> MResult<()> {
+        let mut task = crate::tui::start_task_scope("迁入 Pylai");
         out("\n执行迁入");
         out("  1/8 解密并校验 Hashes.json ... 完成");
         out("  2/8 兼容性检查 ... 完成");
@@ -1488,6 +1504,9 @@ impl<'a> MpiImporter<'a> {
         verify_public_entry(self.ctx, Some(answers.public_port))?;
 
         self.save_state(sealed, image, target_version, answers, target_url)?;
+        if let Some(s) = &mut task {
+            s.close(true);
+        }
         out("\nPylai 迁入完成");
         out(format!("  用户端    {target_url}/"));
         out(format!("  管理台    {target_url}/admin/"));

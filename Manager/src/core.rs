@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, BufRead, Write};
 use std::net::{IpAddr, TcpListener, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -239,6 +239,9 @@ pub fn override_file() -> PathBuf {
 // 通用工具
 // ============================================================================
 pub fn out(message: impl AsRef<str>) {
+    if crate::tui::push_line(message.as_ref()) {
+        return;
+    }
     let mut stdout = io::stdout().lock();
     let _ = stdout.write_all(message.as_ref().as_bytes());
     let _ = stdout.write_all(b"\n");
@@ -246,6 +249,9 @@ pub fn out(message: impl AsRef<str>) {
 }
 
 pub fn fmt_write(s: &str) {
+    if crate::tui::push_fragment(s) {
+        return;
+    }
     let mut stdout = io::stdout().lock();
     let _ = stdout.write_all(s.as_bytes());
     let _ = stdout.flush();
@@ -261,6 +267,9 @@ pub fn is_stdin_tty() -> bool {
 
 /// 菜单重绘前清空当前屏幕（保留终端滚动缓冲区之外的历史，避免菜单反复堆叠膨胀）。
 pub fn clear_screen() {
+    if crate::tui::push_line("") {
+        return;
+    }
     if is_stdout_tty() && is_stdin_tty() {
         fmt_write("\x1b[H\x1b[2J");
     }
@@ -282,89 +291,91 @@ pub fn human_bytes(n: u64) -> String {
     format!("{n} B")
 }
 
-/// 轻量字节进度条：TTY 原地刷新，非 TTY 每 20% 打一行；小于 512KB 的文件不启用。
+/// 字节进度：交互终端进入 Ratatui 面板原地重绘，非 TTY 每 20% 打一行；小于 512KB 不启用。
 pub struct Progress {
     label: String,
     total: u64,
-    start: Instant,
-    last_draw: Instant,
-    tty: bool,
+    scope: Option<crate::tui::TransferScope>,
     active: bool,
     milestone: u64,
 }
 
 impl Progress {
     pub fn new(label: &str, total: u64) -> Self {
-        let tty = is_stdout_tty();
-        let active = total >= 512 * 1024;
-        let mut p = Progress {
+        Self::with_active(label, total, total >= 512 * 1024)
+    }
+
+    pub fn new_indeterminate(label: &str) -> Self {
+        Self::with_active(label, 0, true)
+    }
+
+    fn with_active(label: &str, total: u64, active: bool) -> Self {
+        let scope = if active {
+            let scope = crate::tui::start_transfer(label);
+            if let Some(s) = &scope {
+                s.set(0, total);
+            }
+            scope
+        } else {
+            None
+        };
+        Progress {
             label: label.to_string(),
             total,
-            start: Instant::now(),
-            last_draw: Instant::now() - Duration::from_secs(1),
-            tty,
+            scope,
             active,
             milestone: 0,
-        };
-        p.draw(0, true);
-        p
+        }
     }
 
     pub fn set(&mut self, done: u64) {
         self.draw(done, false);
     }
 
-    fn draw(&mut self, done: u64, force: bool) {
-        if !self.active || self.total == 0 {
+    fn draw(&mut self, done: u64, _force: bool) {
+        if !self.active {
+            return;
+        }
+        if let Some(scope) = &self.scope {
+            scope.set(done, self.total);
+            return;
+        }
+        if self.total == 0 {
+            return;
+        }
+        if is_stdout_tty() {
             return;
         }
         let pct = (done as f64 * 100.0 / self.total as f64).min(100.0);
-        if self.tty {
-            if !force && done < self.total && self.last_draw.elapsed() < Duration::from_millis(100)
-            {
-                return;
-            }
-            let filled = ((pct / 5.0).round() as usize).min(20);
-            let bar = format!("{}{}", "█".repeat(filled), "░".repeat(20 - filled));
-            let secs = self.start.elapsed().as_secs_f64().max(0.001);
-            let speed = (done as f64 / secs) as u64;
-            fmt_write(&format!(
-                "\r\x1b[K{} {bar} {pct:5.1}%  {}/{}  {}/s",
-                self.label,
-                human_bytes(done),
-                human_bytes(self.total),
-                human_bytes(speed)
-            ));
-            self.last_draw = Instant::now();
-        } else {
-            let m = (pct as u64) / 20;
-            if m > self.milestone || done >= self.total {
-                self.milestone = m;
-                out(format!("{} {}%", self.label, m.min(5) * 20));
-            }
+        let m = (pct as u64) / 20;
+        if m > self.milestone || done >= self.total {
+            self.milestone = m;
+            out(format!("{} {}%", self.label, m.min(5) * 20));
         }
     }
 
     pub fn finish(mut self, msg: &str) {
-        if self.active && self.tty {
-            fmt_write("\r\x1b[K");
-        }
         self.active = false;
-        if !msg.is_empty() {
+        if let Some(scope) = self.scope.take() {
+            scope.finish(msg);
+        } else if !msg.is_empty() {
             out(msg);
         }
     }
 
     pub fn clear(mut self) {
-        if self.active && self.tty {
-            fmt_write("\r\x1b[K");
-        }
         self.active = false;
+        if let Some(scope) = self.scope.take() {
+            scope.clear();
+        }
     }
 }
 
 /// 统一步骤进度前缀：`[i/n] name`
 pub fn step_line(idx: usize, total: usize, name: &str) {
+    if crate::tui::set_step(idx, total, name) {
+        return;
+    }
     out(format!("[{idx}/{total}] {name}"));
 }
 
@@ -540,9 +551,59 @@ pub fn run(
     timeout: Option<u64>,
     stdin_data: Option<&str>,
 ) -> MResult<CmdResult> {
+    run_internal(cmd, check, timeout, stdin_data, false)
+}
+
+/// 与 run 相同，但在任务 TUI 活跃时将子进程 stdout/stderr 实时汇入日志面板。
+pub fn run_live(
+    cmd: &[String],
+    check: bool,
+    timeout: Option<u64>,
+    stdin_data: Option<&str>,
+) -> MResult<CmdResult> {
+    run_internal(cmd, check, timeout, stdin_data, true)
+}
+
+fn read_child_output<R: io::Read>(pipe: Option<R>, tag: &str, live: bool) -> String {
+    let mut buf = Vec::new();
+    if let Some(p) = pipe {
+        if live {
+            let mut reader = io::BufReader::new(p);
+            let mut line = Vec::new();
+            loop {
+                line.clear();
+                match reader.read_until(b'\n', &mut line) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {
+                        buf.extend_from_slice(&line);
+                        let text = String::from_utf8_lossy(&line);
+                        for l in text.lines() {
+                            crate::tui::push_line(&format!("{tag}{l}"));
+                        }
+                    }
+                }
+            }
+        } else {
+            let mut p = p;
+            let _ = p.read_to_end(&mut buf);
+        }
+    }
+    String::from_utf8_lossy(&buf).into_owned()
+}
+
+fn run_internal(
+    cmd: &[String],
+    check: bool,
+    timeout: Option<u64>,
+    stdin_data: Option<&str>,
+    live_logs: bool,
+) -> MResult<CmdResult> {
+    use std::os::unix::process::CommandExt;
+    let live = live_logs && crate::tui::is_active();
     let mut command = Command::new(&cmd[0]);
     command.args(&cmd[1..]);
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    command.process_group(0);
     if stdin_data.is_some() {
         command.stdin(Stdio::piped());
     }
@@ -553,6 +614,8 @@ pub fn run(
         }
         Err(e) => return Err(e.into()),
     };
+    let pid = child.id() as i32;
+    ACTIVE_PGID.store(pid, Ordering::SeqCst);
     if let Some(data) = stdin_data
         && let Some(mut stdin) = child.stdin.take()
     {
@@ -560,20 +623,8 @@ pub fn run(
     }
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
-    let h_out = thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(mut p) = stdout_pipe {
-            let _ = p.read_to_end(&mut buf);
-        }
-        String::from_utf8_lossy(&buf).into_owned()
-    });
-    let h_err = thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(mut p) = stderr_pipe {
-            let _ = p.read_to_end(&mut buf);
-        }
-        String::from_utf8_lossy(&buf).into_owned()
-    });
+    let h_out = thread::spawn(move || read_child_output(stdout_pipe, "", live));
+    let h_err = thread::spawn(move || read_child_output(stderr_pipe, "[stderr] ", live));
 
     let deadline = timeout.map(|t| Instant::now() + Duration::from_secs(t));
     let code = loop {
@@ -583,27 +634,48 @@ pub fn run(
                 if let Some(dl) = deadline
                     && Instant::now() >= dl
                 {
+                    unsafe {
+                        libc::killpg(pid, libc::SIGKILL);
+                    }
                     let _ = child.kill();
                     let _ = child.wait();
+                    ACTIVE_PGID.store(0, Ordering::SeqCst);
                     let _ = h_out.join();
                     let _ = h_err.join();
                     return Err(ManageError(format!("命令超时: {}", cmd.join(" "))));
                 }
                 thread::sleep(Duration::from_millis(50));
             }
-            Err(e) => return Err(e.into()),
+            Err(e) => {
+                ACTIVE_PGID.store(0, Ordering::SeqCst);
+                return Err(e.into());
+            }
         }
     };
+    ACTIVE_PGID.store(0, Ordering::SeqCst);
+    let interrupted = SIGINT_FLAG.swap(false, Ordering::SeqCst);
     let stdout = h_out.join().unwrap_or_default();
     let stderr = h_err.join().unwrap_or_default();
 
+    if interrupted {
+        return Err(ManageError("操作已被 Ctrl+C 中断。".to_string()));
+    }
     if check && code != 0 {
-        let msg = if !stderr.trim().is_empty() {
-            stderr.trim().to_string()
+        let raw_detail = if !stderr.trim().is_empty() {
+            stderr.trim()
         } else if !stdout.trim().is_empty() {
-            stdout.trim().to_string()
+            stdout.trim()
         } else {
+            ""
+        };
+        let msg = if raw_detail.is_empty() {
             format!("命令失败: {}", cmd.join(" "))
+        } else {
+            let detail: String = {
+                let rev: String = raw_detail.chars().rev().take(4000).collect();
+                rev.chars().rev().collect()
+            };
+            format!("命令失败（退出码 {code}）:\n{detail}")
         };
         return Err(ManageError(msg));
     }

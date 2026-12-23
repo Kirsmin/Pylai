@@ -8,6 +8,7 @@ mod install;
 mod mpi;
 mod release;
 mod services;
+mod tui;
 
 fn main() {
     std::process::exit(cli::run());

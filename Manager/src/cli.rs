@@ -430,33 +430,15 @@ fn dispatch(
                     .export_logs(&PathBuf::from(dest), &svc_args, since.as_deref(), &tail)?;
                 return Ok(0);
             }
-            if follow {
-                ctx.docker.view_logs(
-                    &tail,
-                    true,
-                    &svc_args,
-                    global.verbose,
-                    since.as_deref(),
-                    until.as_deref(),
-                    grep.as_deref(),
-                )?;
-            } else {
-                if let Some(text) = ctx.docker.logs_text(
-                    &tail,
-                    false,
-                    &svc_args,
-                    since.as_deref(),
-                    until.as_deref(),
-                    grep.as_deref(),
-                )? {
-                    let t = text.trim();
-                    out(if t.is_empty() {
-                        "（暂无日志输出）"
-                    } else {
-                        t
-                    });
-                }
-            }
+            ctx.docker.view_logs(
+                &tail,
+                follow,
+                &svc_args,
+                global.verbose,
+                since.as_deref(),
+                until.as_deref(),
+                grep.as_deref(),
+            )?;
             Ok(0)
         }
         "config" => {

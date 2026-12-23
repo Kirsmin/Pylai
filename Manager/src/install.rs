@@ -35,10 +35,17 @@ fn run_step<T, F: FnOnce() -> MResult<T>>(
     f: F,
 ) -> MResult<T> {
     step_line(idx, total, name);
-    f().map_err(|e| {
-        out(format!("  失败: {e}"));
-        e
-    })
+    match f() {
+        Ok(value) => {
+            crate::tui::finish_step(idx, true);
+            Ok(value)
+        }
+        Err(e) => {
+            crate::tui::finish_step(idx, false);
+            out(format!("  失败: {e}"));
+            Err(e)
+        }
+    }
 }
 
 // ============================================================================
@@ -836,6 +843,38 @@ impl InstallService {
         ctx: &mut AppContext,
         tar_path: &Path,
         image: &str,
+        answers: InstallAnswers,
+        from_existing: bool,
+        interactive: bool,
+        allow_compat: bool,
+        yes_mode: bool,
+        skip_config: bool,
+    ) -> MResult<()> {
+        let summary_answers = answers.clone();
+        let mut scope = crate::tui::start_task_scope("安装 Pylai");
+        let result = Self::run_install_pipeline_steps(
+            ctx,
+            tar_path,
+            image,
+            answers,
+            from_existing,
+            interactive,
+            allow_compat,
+            yes_mode,
+            skip_config,
+        );
+        if let Some(s) = &mut scope {
+            s.close(result.is_ok());
+        }
+        result?;
+        Self::print_summary(&summary_answers, yes_mode)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_install_pipeline_steps(
+        ctx: &mut AppContext,
+        tar_path: &Path,
+        image: &str,
         mut answers: InstallAnswers,
         from_existing: bool,
         interactive: bool,
@@ -896,6 +935,7 @@ impl InstallService {
             if !healthy {
                 ctx.docker.dump_diagnostics(200)?;
                 if interactive && !yes_mode {
+                    crate::tui::fail_active_task();
                     out("\n[提示] 安装失败，现场已保留以便排查。");
                     if ask_bool("是否清理本次创建的容器与数据卷？", false) {
                         let _ = ctx.docker.compose(&cmd(&["down", "-v"]), false, None, None);
@@ -916,7 +956,7 @@ impl InstallService {
 
         ctx.config.reload();
         Self::save_state(ctx, tar_path, image, &answers)?;
-        Self::print_summary(&answers, yes_mode)
+        Ok(())
     }
 
     fn resolve_install_tar(ctx: &AppContext, args: &InstallArgs) -> MResult<PathBuf> {
@@ -1418,67 +1458,75 @@ impl UpdateService {
 
         let (version, arch) =
             parse_tar(&tar_path).unwrap_or_else(|| (ctx.state.version(), ctx.state.architecture()));
-        let total = if ctx.manager.auto_backup() { 5 } else { 4 };
-        let mut idx = 0usize;
-        let mut next = |name: &str| {
-            idx += 1;
-            (name.to_string(), idx, total)
-        };
+        let mut scope = crate::tui::start_task_scope(format!("更新 Pylai 至 v{version}"));
+        let steps_result = (|| -> MResult<()> {
+            let total = if ctx.manager.auto_backup() { 5 } else { 4 };
+            let mut idx = 0usize;
+            let mut next = |name: &str| {
+                idx += 1;
+                (name.to_string(), idx, total)
+            };
 
-        let (n, i, t) = next("载入镜像");
-        let image = run_step(&n, i, t, || ctx.docker.load_image_tar(&tar_path))?;
+            let (n, i, t) = next("载入镜像");
+            let image = run_step(&n, i, t, || ctx.docker.load_image_tar(&tar_path))?;
 
-        if ctx.manager.auto_backup() {
-            let (n, i, t) = next("备份数据库");
+            if ctx.manager.auto_backup() {
+                let (n, i, t) = next("备份数据库");
+                run_step(&n, i, t, || {
+                    if ctx.docker.service_running("backend")
+                        && let Err(e) = BackupService::new(ctx).export()
+                    {
+                        out(format!("警告: 自动备份失败已跳过（{e}）。"));
+                    }
+                    Ok(())
+                })?;
+            }
+
+            let (n, i, t) = next("预检与生成配置");
             run_step(&n, i, t, || {
-                if ctx.docker.service_running("backend")
-                    && let Err(e) = BackupService::new(ctx).export()
-                {
-                    out(format!("警告: 自动备份失败已跳过（{e}）。"));
-                }
-                Ok(())
+                Self::preflight_config(&image)?;
+                ComposeConfig::regenerate(&image, Some(&ctx.manager))?;
+                ctx.docker
+                    .validate_compose()
+                    .map_err(|e| ManageError(format!("Compose 校验失败: {e}")))
             })?;
+
+            let (n, i, t) = next("重启容器");
+            run_step(&n, i, t, || {
+                ctx.docker.compose(
+                    &cmd(&["up", "-d", "--remove-orphans"]),
+                    true,
+                    Some(300),
+                    None,
+                )
+            })?;
+
+            let (n, i, t) = next("健康检查");
+            run_step(&n, i, t, || {
+                if !ctx
+                    .docker
+                    .wait_healthy(ctx.state.api_port() as u16, None, 300)?
+                {
+                    ctx.docker.dump_diagnostics(200)?;
+                    return Err(ManageError("健康检查未通过。".to_string()));
+                }
+                if !ctx.docker.service_running("nginx") {
+                    ctx.docker.dump_diagnostics(200)?;
+                    return Err(ManageError("Nginx 未运行。".to_string()));
+                }
+                verify_public_entry(ctx, None)
+            })?;
+
+            ctx.state.set("version", json!(version.clone()));
+            ctx.state.set("architecture", json!(arch));
+            ctx.state.set("image", json!(image));
+            ctx.state.save()?;
+            Ok(())
+        })();
+        if let Some(s) = &mut scope {
+            s.close(steps_result.is_ok());
         }
-
-        let (n, i, t) = next("预检与生成配置");
-        run_step(&n, i, t, || {
-            Self::preflight_config(&image)?;
-            ComposeConfig::regenerate(&image, Some(&ctx.manager))?;
-            ctx.docker
-                .validate_compose()
-                .map_err(|e| ManageError(format!("Compose 校验失败: {e}")))
-        })?;
-
-        let (n, i, t) = next("重启容器");
-        run_step(&n, i, t, || {
-            ctx.docker.compose(
-                &cmd(&["up", "-d", "--remove-orphans"]),
-                true,
-                Some(300),
-                None,
-            )
-        })?;
-
-        let (n, i, t) = next("健康检查");
-        run_step(&n, i, t, || {
-            if !ctx
-                .docker
-                .wait_healthy(ctx.state.api_port() as u16, None, 300)?
-            {
-                ctx.docker.dump_diagnostics(200)?;
-                return Err(ManageError("健康检查未通过。".to_string()));
-            }
-            if !ctx.docker.service_running("nginx") {
-                ctx.docker.dump_diagnostics(200)?;
-                return Err(ManageError("Nginx 未运行。".to_string()));
-            }
-            verify_public_entry(ctx, None)
-        })?;
-
-        ctx.state.set("version", json!(version));
-        ctx.state.set("architecture", json!(arch));
-        ctx.state.set("image", json!(image));
-        ctx.state.save()?;
+        steps_result?;
         out(format!("已更新到 v{version}。"));
         Ok(())
     }

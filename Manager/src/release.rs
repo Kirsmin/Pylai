@@ -158,22 +158,30 @@ impl ReleaseClient {
             .header("Content-Length")
             .and_then(|v| v.parse::<u64>().ok())
             .unwrap_or(0);
-        let mut bar = Progress::new(&format!("下载 {filename}"), total);
+        let mut bar = if total > 0 {
+            Progress::new(&format!("下载 {filename}"), total)
+        } else {
+            Progress::new_indeterminate(&format!("下载 {filename}"))
+        };
+        let mut downloaded = 0u64;
         let result = (|| -> MResult<String> {
             let mut file = fs::File::create(dest)?;
             let mut hasher = Sha256::new();
             let mut reader = resp.into_reader();
             let mut buf = vec![0u8; 1024 * 1024];
-            let mut done = 0u64;
             loop {
+                if SIGINT_FLAG.load(std::sync::atomic::Ordering::SeqCst) {
+                    SIGINT_FLAG.store(false, std::sync::atomic::Ordering::SeqCst);
+                    return Err(ManageError("下载已被 Ctrl+C 中断。".to_string()));
+                }
                 let n = reader.read(&mut buf)?;
                 if n == 0 {
                     break;
                 }
                 hasher.update(&buf[..n]);
                 file.write_all(&buf[..n])?;
-                done += n as u64;
-                bar.set(done);
+                downloaded += n as u64;
+                bar.set(downloaded);
             }
             Ok(hex::encode(hasher.finalize()))
         })();
@@ -197,7 +205,10 @@ impl ReleaseClient {
                 "SHA256 校验失败: 期望 {expected}, 实际 {actual}"
             )));
         }
-        bar.finish(&format!("下载完成: {filename}（{}）", human_bytes(total)));
+        bar.finish(&format!(
+            "下载完成: {filename}（{}）",
+            human_bytes(downloaded)
+        ));
         Ok(())
     }
 }
@@ -481,9 +492,14 @@ impl<'a> SelfUpdater<'a> {
 pub fn sha256_file_of(path: &Path) -> MResult<String> {
     let mut file = fs::File::open(path)?;
     let total = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy())
+        .unwrap_or_default();
+    let hash_bar = total >= 32 * 1024 * 1024;
     let mut bar = Progress::new(
-        "校验文件",
-        if total >= 32 * 1024 * 1024 { total } else { 0 },
+        &format!("校验文件 {name}"),
+        if hash_bar { total } else { 0 },
     );
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 65536];
@@ -497,7 +513,9 @@ pub fn sha256_file_of(path: &Path) -> MResult<String> {
         done += n as u64;
         bar.set(done);
     }
-    bar.finish("");
+    if hash_bar {
+        bar.finish(&format!("校验完成: {name}（{}）", human_bytes(total)));
+    }
     Ok(hex::encode(hasher.finalize()))
 }
 

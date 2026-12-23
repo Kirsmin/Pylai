@@ -123,7 +123,14 @@ impl DockerCompose {
     ) -> MResult<CmdResult> {
         let mut full = self.base_cmd();
         full.extend(args.iter().cloned());
-        run(&full, check, timeout, stdin_data)
+        if matches!(
+            args.first().map(String::as_str),
+            Some("up" | "down" | "start" | "stop" | "restart" | "pull")
+        ) {
+            run_live(&full, check, timeout, stdin_data)
+        } else {
+            run(&full, check, timeout, stdin_data)
+        }
     }
 
     pub fn docker(
@@ -135,7 +142,11 @@ impl DockerCompose {
     ) -> MResult<CmdResult> {
         let mut full = vec!["docker".to_string()];
         full.extend(args.iter().cloned());
-        run(&full, check, timeout, stdin_data)
+        if matches!(args.first().map(String::as_str), Some("load" | "pull")) {
+            run_live(&full, check, timeout, stdin_data)
+        } else {
+            run(&full, check, timeout, stdin_data)
+        }
     }
 
     pub fn parse_ps_json(text: &str) -> Vec<Value> {
@@ -545,6 +556,9 @@ impl DockerCompose {
             self.print_service_status_brief()?;
         }
 
+        if is_stdout_tty() {
+            return self.view_logs_tui(&tail, follow, &services, verbose, since, until, grep);
+        }
         if follow {
             self.stream_logs(&tail, &services, verbose, since, until, grep)
         } else {
@@ -584,7 +598,170 @@ impl DockerCompose {
         let args = self.logs_args(services, tail, true, since, until);
         self.stream_lines(&args, &|line| {
             let base = pattern.as_ref().map(|p| p.is_match(line)).unwrap_or(true);
-            (!verbose || !is_nginx_noise(line)) && base
+            (verbose || !is_nginx_noise(line)) && base
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn view_logs_tui(
+        &self,
+        tail: &str,
+        follow: bool,
+        services: &[String],
+        show_noise: bool,
+        since: Option<&str>,
+        until: Option<&str>,
+        grep: Option<&str>,
+    ) -> MResult<()> {
+        if let Some(g) = grep
+            && !g.is_empty()
+        {
+            Regex::new(g).map_err(|e| ManageError(format!("--grep 正则无效: {e}")))?;
+        }
+        let title = if services.is_empty() {
+            "全部服务".to_string()
+        } else {
+            services.join(" + ")
+        };
+        let title = format!("服务日志 · {title}");
+        if follow {
+            use std::os::unix::process::CommandExt;
+            use std::sync::mpsc;
+            let full = self.base_cmd();
+            let args = self.logs_args(services, tail, true, since, until);
+            let mut command = Command::new(&full[0]);
+            command.args(full[1..].iter().chain(args.iter()));
+            command
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .process_group(0);
+            let mut child = command.spawn()?;
+            ACTIVE_PGID.store(child.id() as i32, Ordering::SeqCst);
+            let (tx, rx) = mpsc::channel();
+            for pipe in [
+                child
+                    .stdout
+                    .take()
+                    .map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
+                child
+                    .stderr
+                    .take()
+                    .map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                let tx = tx.clone();
+                thread::spawn(move || {
+                    let mut reader = BufReader::new(pipe);
+                    let mut buf = Vec::new();
+                    loop {
+                        buf.clear();
+                        match std::io::BufRead::read_until(&mut reader, b'\n', &mut buf) {
+                            Ok(0) | Err(_) => break,
+                            Ok(_) => {
+                                let line = String::from_utf8_lossy(&buf)
+                                    .trim_end_matches(['\r', '\n'])
+                                    .to_string();
+                                if tx.send(line).is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+            drop(tx);
+            let res = crate::tui::run_log_viewer(crate::tui::LogViewerOptions {
+                title,
+                initial_lines: Vec::new(),
+                receiver: Some(rx),
+                initial_filter: grep.map(String::from),
+                show_noise,
+                follow_tail: true,
+            });
+            terminate_child_group(&mut child);
+            ACTIVE_PGID.store(0, Ordering::SeqCst);
+            SIGINT_FLAG.store(false, Ordering::SeqCst);
+            return res;
+        }
+
+        use std::os::unix::process::CommandExt;
+        let full = self.base_cmd();
+        let args = self.logs_args(services, tail, false, since, until);
+        let mut all = full;
+        all.extend(args);
+        let mut command = Command::new(&all[0]);
+        command.args(&all[1..]);
+        command
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .process_group(0);
+        let mut child = command.spawn()?;
+        ACTIVE_PGID.store(child.id() as i32, Ordering::SeqCst);
+        let lines = std::sync::Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
+        let mut threads = Vec::new();
+        for pipe in [
+            child
+                .stdout
+                .take()
+                .map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
+            child
+                .stderr
+                .take()
+                .map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let lines = std::sync::Arc::clone(&lines);
+            threads.push(thread::spawn(move || {
+                let mut reader = BufReader::new(pipe);
+                let mut buf = Vec::new();
+                loop {
+                    buf.clear();
+                    match std::io::BufRead::read_until(&mut reader, b'\n', &mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) => {
+                            let line = String::from_utf8_lossy(&buf)
+                                .trim_end_matches(['\r', '\n'])
+                                .to_string();
+                            if let Ok(mut q) = lines.lock() {
+                                q.push_back(line);
+                                while q.len() > 20_000 {
+                                    q.pop_front();
+                                }
+                            }
+                        }
+                    }
+                }
+            }));
+        }
+        let status = child.wait()?;
+        ACTIVE_PGID.store(0, Ordering::SeqCst);
+        for handle in threads {
+            let _ = handle.join();
+        }
+        if SIGINT_FLAG.swap(false, Ordering::SeqCst) {
+            return Ok(());
+        }
+        if !status.success() {
+            return Err(ManageError(format!(
+                "读取日志失败（退出码 {:?}）",
+                status.code()
+            )));
+        }
+        let initial_lines = lines
+            .lock()
+            .map(|q| q.iter().cloned().collect())
+            .unwrap_or_default();
+        crate::tui::run_log_viewer(crate::tui::LogViewerOptions {
+            title,
+            initial_lines,
+            receiver: None,
+            initial_filter: grep.map(String::from),
+            show_noise,
+            follow_tail: false,
         })
     }
 
@@ -796,6 +973,15 @@ impl DockerCompose {
     }
 
     pub fn load_image_tar(&self, tar_path: &Path) -> MResult<String> {
+        let mut scope = crate::tui::start_task_scope("载入 Docker 镜像");
+        let result = self.load_image_tar_inner(tar_path);
+        if let Some(s) = &mut scope {
+            s.close(result.is_ok());
+        }
+        result
+    }
+
+    fn load_image_tar_inner(&self, tar_path: &Path) -> MResult<String> {
         let fname = tar_path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -909,16 +1095,23 @@ impl DockerCompose {
         let url = format!("http://127.0.0.1:{api_port}/health/ready");
         let start = Instant::now();
         let deadline = timeout.map(|t| start + Duration::from_secs(t));
-        let tty = is_stdout_tty();
+        let tui = crate::tui::is_active();
+        let tty = is_stdout_tty() && !tui;
         let mut last_log = 0u64;
 
         loop {
+            if SIGINT_FLAG.load(Ordering::SeqCst) {
+                SIGINT_FLAG.store(false, Ordering::SeqCst);
+                crate::tui::clear_status();
+                return Err(ManageError("健康检查已被 Ctrl+C 中断。".to_string()));
+            }
             let elapsed = start.elapsed().as_secs();
             let (status, body) = probe_http_body(&url, 3);
             let code = status
                 .map(|s| s.to_string())
                 .unwrap_or_else(|| "无响应".into());
             if status == Some(200) {
+                crate::tui::clear_status();
                 if tty {
                     fmt_write("\r\x1b[K");
                 }
@@ -926,6 +1119,7 @@ impl DockerCompose {
                 return Ok(true);
             }
             if self.service_status("backend") != "running" {
+                crate::tui::clear_status();
                 if tty {
                     fmt_write("\r\x1b[K");
                 }
@@ -938,6 +1132,7 @@ impl DockerCompose {
             if let Some(dl) = deadline
                 && Instant::now() >= dl
             {
+                crate::tui::clear_status();
                 if tty {
                     fmt_write("\r\x1b[K");
                 }
@@ -948,7 +1143,9 @@ impl DockerCompose {
                 return Ok(false);
             }
 
-            if tty {
+            if tui {
+                crate::tui::set_status(&format!("等待服务就绪… 已等待 {elapsed}s（HTTP {code}）"));
+            } else if tty {
                 fmt_write(&format!("\r\x1b[K等待服务就绪... {elapsed}s ({code})"));
             } else if (elapsed >= warn_after || elapsed - last_log >= 30) && elapsed != last_log {
                 out(format!("等待服务就绪... {elapsed}s ({code})"));

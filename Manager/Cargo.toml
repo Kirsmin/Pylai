@@ -1,6 +1,6 @@
 [package]
 name = "managepylai"
-version = "0.1.56"
+version = "0.1.57"
 edition = "2024"
 
 [[bin]]
@@ -9,11 +9,13 @@ path = "src/main.rs"
 
 [dependencies]
 aes-gcm = "0.10"
+crossterm = "0.28"
 flate2 = "1"
 hex = "0.4"
 libc = "0.2"
 pbkdf2 = "0.12"
 rand = "0.8"
+ratatui = "0.29"
 regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
@@ -21,6 +23,7 @@ sha2 = "0.10"
 tar = "0.4"
 toml = "0.8"
 toml_edit = "0.22"
+unicode-width = "0.1"
 ureq = { version = "2", default-features = false, features = ["tls"] }
 zip = { version = "0.6", default-features = false, features = ["deflate"] }
 
