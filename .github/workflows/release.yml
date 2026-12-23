@@ -232,24 +232,29 @@ jobs:
           if-no-files-found: error
 
   # ═════════════════════════════════════════════════════════════════
-  # Job 2: 构建 ManagePylai.pyz 单文件发布物
-  #   源码位于 Manager/（core/install/editor/services/cli + __main__），
-  #   Release 只产出标准 zipapp ManagePylai.pyz（不再有 ManagePylai.py）。
+  # Job 2: 构建 ManagePylai Rust 原生静态二进制（musl，双架构）
+  #   源码位于 Manager/（Cargo.toml + src/*.rs），不再产出 ManagePylai.pyz。
+  #   在对应架构的原生 GitHub runner 上直编 musl（musl-gcc 链接），并本机执行 --version 断言。
   # ═════════════════════════════════════════════════════════════════
   manager:
-    name: Build ManagePylai bundle
-    runs-on: ubuntu-latest
+    name: Build ManagePylai (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            arch: AMD64
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            arch: ARM64
 
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
-
-      - name: Setup Python
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
-        with:
-          python-version: "3.14"
 
       - name: Resolve version
         id: version
@@ -268,53 +273,54 @@ jobs:
           fi
           echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
 
-      - name: Build manager artifacts
+      - name: Check source version alignment
+        run: python3 scripts/check_versions.py --version "${{ steps.version.outputs.version }}"
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          target: ${{ matrix.target }}
+
+      - name: Install musl toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+
+      - name: Build static musl binary
+        shell: bash
         run: |
           set -euo pipefail
-          VERSION="${{ steps.version.outputs.version }}"
-          python3 scripts/check_versions.py --version "${VERSION}"
-          python3 scripts/sync_config_editor.py --check
-          python3 Manager/build.py --check --version "${VERSION}"
-          python3 Manager/build.py --version "${VERSION}" --output-dir dist
+          cd Manager
+          TARGET_UPPER=$(echo "${{ matrix.target }}" | tr 'a-z-' 'A-Z_')
+          TARGET_LOWER=$(echo "${{ matrix.target }}" | tr '-' '_')
+          export "CARGO_TARGET_${TARGET_UPPER}_LINKER=musl-gcc"
+          export "CC_${TARGET_LOWER}=musl-gcc"
+          cargo build --release --locked --target "${{ matrix.target }}"
+          BIN="target/${{ matrix.target }}/release/managepylai"
+          chmod 755 "${BIN}"
+          file "${BIN}" | grep -q "static-pie linked\|statically linked"
+          ASSET="ManagePylai-Linux-${{ matrix.arch }}"
+          mkdir -p ../dist
+          cp "${BIN}" "../dist/${ASSET}"
+          (cd ../dist && sha256sum "${ASSET}" > "${ASSET}.sha256")
 
       - name: Verify manager artifacts
         run: |
           set -euo pipefail
           VERSION="${{ steps.version.outputs.version }}"
-          test "$(python3 dist/ManagePylai.pyz --version)" = "ManagePylai.pyz ${VERSION}"
-          python3 dist/ManagePylai.pyz --help >/dev/null
-          (cd dist && sha256sum -c ManagePylai.pyz.sha256)
-          test ! -e dist/ManagePylai.py
-          python3 - <<'PY'
-          import re
-          import sys
-          import zipfile
-          # 成员集合以构建清单为唯一来源，避免新增模块漏改此处（v0.1.47 daemon.py 事故）。
-          sys.path.insert(0, 'Manager')
-          from build import ENTRY_FILE, SOURCE_FILES
-          names = set(zipfile.ZipFile('dist/ManagePylai.pyz').namelist())
-          expected = {ENTRY_FILE, *SOURCE_FILES}
-          assert names == expected, f'unexpected zipapp members: {sorted(names)}'
-          # v0.1.25 自更新器按旧模块名读取顶层版本号，必须仍能读到。
-          with zipfile.ZipFile('dist/ManagePylai.pyz') as zf:
-              for name in ('managepylai_core.py', 'ManagePylai.py', '__main__.py'):
-                  try:
-                      text = zf.read(name).decode('utf-8')
-                  except KeyError:
-                      continue
-                  if re.search(r'^__version__\s*=\s*["\']([^"\']+)["\']', text, re.MULTILINE):
-                      break
-              else:
-                  raise SystemExit('v0.1.25 legacy self-updater cannot read artifact version')
-          PY
+          ASSET="ManagePylai-Linux-${{ matrix.arch }}"
+          (cd dist && sha256sum -c "${ASSET}.sha256")
+          chmod 755 "dist/${ASSET}"
+          test "$("./dist/${ASSET}" --version)" = "ManagePylai ${VERSION}"
+          "./dist/${ASSET}" --help >/dev/null
 
       - name: Upload manager artifacts
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: pylai-manager
+          name: pylai-manager-${{ matrix.arch }}
           path: |
-            dist/ManagePylai.pyz
-            dist/ManagePylai.pyz.sha256
+            dist/ManagePylai-Linux-${{ matrix.arch }}
+            dist/ManagePylai-Linux-${{ matrix.arch }}.sha256
           retention-days: 3
           if-no-files-found: error
 
@@ -367,8 +373,9 @@ jobs:
       - name: Download manager artifacts
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          name: pylai-manager
+          pattern: pylai-manager-*
           path: dist
+          merge-multiple: true
 
       - name: Finalize and verify release manifest
         run: |
@@ -382,8 +389,10 @@ jobs:
           set -euo pipefail
           VERSION="${{ steps.version.outputs.version }}"
           python3 scripts/check_versions.py --version "${VERSION}"
-          (cd dist && sha256sum -c ManagePylai.pyz.sha256)
-          test "$(python3 dist/ManagePylai.pyz --version)" = "ManagePylai.pyz ${VERSION}"
+          (cd dist && sha256sum -c ManagePylai-Linux-AMD64.sha256)
+          (cd dist && sha256sum -c ManagePylai-Linux-ARM64.sha256)
+          chmod 755 dist/ManagePylai-Linux-AMD64
+          test "$(dist/ManagePylai-Linux-AMD64 --version)" = "ManagePylai ${VERSION}"
           test -s dist/release.json
 
       - name: Generate release notes（提交记录表格）
@@ -408,7 +417,7 @@ jobs:
           {
             echo "## Pylai v${VERSION}"
             echo
-            echo "发布物：\`ManagePylai.pyz\`（管理工具）+ \`Pylai-${VERSION}-Linux-AMD64|ARM64.tar\`（Docker 镜像）。"
+            echo "发布物：\`ManagePylai-Linux-AMD64|ARM64\`（Rust 原生管理工具）+ \`Pylai-${VERSION}-Linux-AMD64|ARM64.tar\`（Docker 镜像）。"
             echo
             echo "| 提交 | 说明 | 作者 | 日期 |"
             echo "| --- | --- | --- | --- |"
@@ -435,8 +444,10 @@ jobs:
             gh release create "${RELEASE_TAG}" \
               dist/*.tar \
               dist/*.tar.sha256 \
-              dist/ManagePylai.pyz \
-              dist/ManagePylai.pyz.sha256 \
+              dist/ManagePylai-Linux-AMD64 \
+              dist/ManagePylai-Linux-AMD64.sha256 \
+              dist/ManagePylai-Linux-ARM64 \
+              dist/ManagePylai-Linux-ARM64.sha256 \
               dist/release.json \
               --title "Pylai v${RELEASE_VERSION}" \
               --notes-file release-notes.md
@@ -444,8 +455,10 @@ jobs:
             gh release create "${RELEASE_TAG}" \
               dist/*.tar \
               dist/*.tar.sha256 \
-              dist/ManagePylai.pyz \
-              dist/ManagePylai.pyz.sha256 \
+              dist/ManagePylai-Linux-AMD64 \
+              dist/ManagePylai-Linux-AMD64.sha256 \
+              dist/ManagePylai-Linux-ARM64 \
+              dist/ManagePylai-Linux-ARM64.sha256 \
               dist/release.json \
               --title "Pylai v${RELEASE_VERSION}" \
               --notes-file release-notes.md \

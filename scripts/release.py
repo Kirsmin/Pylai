@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DIST_DIR = ROOT / "dist"
-MANAGER_BUILDER = ROOT / "Manager" / "build.py"
+MANAGER_CARGO = ROOT / "Manager" / "Cargo.toml"
 MIGRATIONS_DIR = ROOT / "OS" / "Features" / "Database" / "Migrations"
 TARGETS = {
     "linux-amd64": {"platform": "linux/amd64", "os": "Linux", "arch": "AMD64"},
@@ -153,93 +153,52 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--target", default="all", choices=["all", *TARGETS.keys()],
                         help="目标平台，默认 all")
     parser.add_argument("--finalize", action="store_true",
-                        help="跳过镜像构建：校验 dist/ 下已有 tar 与管理器产物后生成 "
-                             "release.json（缺少管理器产物时自动构建）")
+                        help="跳过镜像构建：校验 dist/ 下已有 tar 与管理器二进制产物后生成 release.json")
     return parser.parse_args()
 
-def sync_config_editor() -> None:
-    """构建前同步 ConfigEditor/ 权威源码到 Manager/editor.py。"""
-    result = subprocess.run(
-        [sys.executable, str(ROOT / "scripts" / "sync_config_editor.py")],
-        capture_output=True,
-        text=True,
-    )
-    if result.returncode != 0:
-        raise SystemExit(f"同步 ConfigEditor 到 Manager/editor.py 失败:\n{result.stderr or result.stdout}")
-    print(result.stdout.strip())
-
-
-MANAGER_ASSETS = (
-    "ManagePylai.pyz",
-    "ManagePylai.pyz.sha256",
+MANAGER_BINARY_ASSETS = (
+    ("ManagePylai-Linux-AMD64", 62),
+    ("ManagePylai-Linux-ARM64", 183),
 )
 
 
 def check_manager_source_version(version: str) -> None:
-    """发布标签必须与仓库中的 ManagePylai 源码版本一致。"""
-    run(
-        [
-            sys.executable,
-            str(MANAGER_BUILDER),
-            "--check",
-            "--version",
-            version,
-        ],
-        cwd=ROOT,
-    )
+    """发布标签必须与 Manager/Cargo.toml 声明版本一致。"""
+    run([sys.executable, str(ROOT / "scripts" / "check_versions.py"), "--version", version], cwd=ROOT)
+
+
+def _elf_machine(path: Path) -> int:
+    data = path.read_bytes()[:20]
+    if len(data) < 20 or data[:4] != b"\x7fELF":
+        raise SystemExit(f"{path.name} 不是 ELF 二进制（非原生可执行文件）")
+    return int.from_bytes(data[18:20], "little")
 
 
 def verify_manager_artifacts(version: str) -> None:
-    """Fail Closed 校验 .pyz、版本声明与对应 SHA256。"""
-    missing = [name for name in MANAGER_ASSETS if not (DIST_DIR / name).is_file()]
+    """Fail Closed 校验两个架构的原生二进制、ELF 架构与对应 SHA256。"""
+    required = [f"{name}{suffix}" for name, _ in MANAGER_BINARY_ASSETS for suffix in ("", ".sha256")]
+    missing = [name for name in required if not (DIST_DIR / name).is_file()]
     if missing:
         raise SystemExit(f"管理工具产物缺失: {', '.join(missing)}")
 
-    for asset in ("ManagePylai.pyz",):
+    for asset, machine in MANAGER_BINARY_ASSETS:
         path = DIST_DIR / asset
-        checksum_path = DIST_DIR / f"{asset}.sha256"
-        content = checksum_path.read_text(encoding="ascii").strip()
+        content = (DIST_DIR / f"{asset}.sha256").read_text(encoding="ascii").strip()
         expected = content.split()[0] if content else ""
         actual = sha256_file(path)
         if not expected or actual != expected:
-            raise SystemExit(
-                f"{asset} SHA256 校验失败: 期望 {expected or '<empty>'}, 实际 {actual}"
-            )
+            raise SystemExit(f"{asset} SHA256 校验失败: 期望 {expected or '<empty>'}, 实际 {actual}")
+        actual_machine = _elf_machine(path)
+        if actual_machine != machine:
+            raise SystemExit(f"{asset} ELF 架构不符: 期望 e_machine={machine}, 实际 {actual_machine}")
 
-        result = subprocess.run(
-            [sys.executable, str(path), "--version"],
-            capture_output=True,
-            text=True,
-        )
-        expected_output = f"ManagePylai.pyz {version}"
-        if result.returncode != 0 or result.stdout.strip() != expected_output:
-            raise SystemExit(
-                f"{asset} 版本校验失败: {result.stdout.strip() or result.stderr.strip()}"
-            )
-
-
-def ensure_manager_artifacts(version: str) -> None:
-    """复用 CI 下载的管理器产物；本地完全缺失时才自动构建。"""
-    present = [name for name in MANAGER_ASSETS if (DIST_DIR / name).is_file()]
-    if not present:
-        run(
-            [
-                sys.executable,
-                str(MANAGER_BUILDER),
-                "--version",
-                version,
-                "--output-dir",
-                str(DIST_DIR),
-            ],
-            cwd=ROOT,
-        )
-    elif len(present) != len(MANAGER_ASSETS):
-        missing = [name for name in MANAGER_ASSETS if name not in present]
-        raise SystemExit(
-            f"管理工具产物不完整，拒绝 finalize: 缺少 {', '.join(missing)}"
-        )
-    verify_manager_artifacts(version)
-    print("==> 管理工具发布物校验通过")
+    # AMD64 静态二进制可在 x86_64 runner 直接执行做版本断言
+    amd64 = DIST_DIR / "ManagePylai-Linux-AMD64"
+    amd64.chmod(0o755)
+    result = subprocess.run([str(amd64), "--version"], capture_output=True, text=True)
+    expected_output = f"ManagePylai {version}"
+    if result.returncode != 0 or result.stdout.strip() != expected_output:
+        raise SystemExit(f"管理工具二进制版本校验失败: {result.stdout.strip() or result.stderr.strip()}")
 
 
 def main() -> int:
@@ -247,10 +206,9 @@ def main() -> int:
     version = normalize_version(args.version)
     if not (ROOT / "Dockerfile").is_file():
         raise SystemExit("找不到 Dockerfile")
-    if not MANAGER_BUILDER.is_file():
-        raise SystemExit("找不到 Manager/build.py")
+    if not MANAGER_CARGO.is_file():
+        raise SystemExit("找不到 Manager/Cargo.toml")
 
-    sync_config_editor()
     check_manager_source_version(version)
 
     DIST_DIR.mkdir(parents=True, exist_ok=True)
@@ -279,7 +237,9 @@ def main() -> int:
         outputs = expected
     else:
         outputs = [build_target(version, name, target) for name, target in selected]
-    ensure_manager_artifacts(version)
+    if args.finalize:
+        verify_manager_artifacts(version)
+        print("==> 管理工具发布物校验通过")
     manifest = {
         "name": "Pylai",
         "version": version,
@@ -295,7 +255,7 @@ def main() -> int:
             }
             for _, target in selected
         ],
-        "manager": "ManagePylai.pyz",
+        "manager": "ManagePylai-Linux-AMD64",
         "dbSchemaVersion": read_db_schema_version(),
         "builtAt": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
     }
@@ -305,8 +265,10 @@ def main() -> int:
     for output in outputs:
         print(f"  - {output.name}")
         print(f"  - {output.name}.sha256")
-    print("  - ManagePylai.pyz")
-    print("  - ManagePylai.pyz.sha256")
+    if args.finalize:
+        for name, _ in MANAGER_BINARY_ASSETS:
+            print(f"  - {name}")
+            print(f"  - {name}.sha256")
     print("  - release.json")
     return 0
 

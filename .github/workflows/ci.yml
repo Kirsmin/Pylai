@@ -37,57 +37,28 @@ jobs:
         working-directory: OS
         run: dotnet build Pylaios.csproj -c Release
 
-      - name: ManagePylai 源码边界、版本对齐与 ConfigEditor 同步检查
+      - name: 版本对齐检查
         run: |
           set -euo pipefail
-          python3 -m py_compile \
-            Manager/*.py ConfigEditor/server_code.py scripts/*.py
-          python3 scripts/sync_config_editor.py --check
+          python3 -m py_compile scripts/*.py
           python3 scripts/check_versions.py
-          python3 Manager/build.py --check
 
-      - name: ManagePylai.pyz 发布物构建与校验
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: clippy, rustfmt
+
+      - name: ManagePylai（Rust）fmt / clippy / test / 二进制构建校验
         run: |
           set -euo pipefail
-          rm -rf /tmp/managepylai-dist
-          python3 Manager/build.py --output-dir /tmp/managepylai-dist
-
-          SOURCE_VERSION=$(python3 - <<'PY'
-          import re
-          from pathlib import Path
-          text = Path('Manager/core.py').read_text(encoding='utf-8')
-          print(re.search(r'^__version__\s*=\s*["\']([^"\']+)', text, re.M).group(1))
-          PY
-          )
-          test "$(python3 /tmp/managepylai-dist/ManagePylai.pyz --version)" = "ManagePylai.pyz ${SOURCE_VERSION}"
-          python3 /tmp/managepylai-dist/ManagePylai.pyz --help >/dev/null
-          (cd /tmp/managepylai-dist && sha256sum -c ManagePylai.pyz.sha256)
-
-          # 发布物是可直接执行的 zipapp，且不再产出 .py 兼容启动器。
-          test ! -e /tmp/managepylai-dist/ManagePylai.py
-          python3 - <<'PY'
-          import re
-          import sys
-          import zipfile
-          # 成员集合以构建清单为唯一来源，避免新增模块漏改此处（v0.1.47 daemon.py 事故）。
-          sys.path.insert(0, 'Manager')
-          from build import ENTRY_FILE, SOURCE_FILES
-          pyz = '/tmp/managepylai-dist/ManagePylai.pyz'
-          names = set(zipfile.ZipFile(pyz).namelist())
-          expected = {ENTRY_FILE, *SOURCE_FILES}
-          assert names == expected, f'unexpected zipapp members: {sorted(names)}'
-          # v0.1.25 自更新器在 zipapp 内按旧模块名查找顶层版本号，必须仍能读到。
-          with zipfile.ZipFile(pyz) as zf:
-              for name in ('managepylai_core.py', 'ManagePylai.py', '__main__.py'):
-                  try:
-                      text = zf.read(name).decode('utf-8')
-                  except KeyError:
-                      continue
-                  if re.search(r'^__version__\s*=\s*["\']([^"\']+)["\']', text, re.MULTILINE):
-                      break
-              else:
-                  raise SystemExit('v0.1.25 legacy self-updater cannot read artifact version')
-          PY
+          cd Manager
+          cargo fmt --all -- --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          cargo build --release --locked
+          VERSION=$(python3 -c 'import tomllib;print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')
+          test "$(./target/release/managepylai --version)" = "ManagePylai ${VERSION}"
+          ./target/release/managepylai --help >/dev/null
 
       - name: Config validate（生产安全配置 + DataProtection KEK）
         working-directory: OS

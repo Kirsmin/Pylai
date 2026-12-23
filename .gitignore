@@ -70,3 +70,6 @@ bk-Pylai-20260808/
 
 # 本地私密文件不入库
 .tmp-ecs-sshcfg
+
+# Rust 构建产物
+/Manager/target/
