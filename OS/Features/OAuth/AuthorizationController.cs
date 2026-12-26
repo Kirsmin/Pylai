@@ -440,13 +440,13 @@ public class AuthorizationController : Controller
                 or "sid" or "idp" or "amr" or "c_hash" =>
                 [Destinations.AccessToken, Destinations.IdentityToken],
 
-            Claims.Name or Claims.PreferredUsername when principal.HasScope(AuthConstants.Scopes.ProfileBasic) =>
+            Claims.Name or Claims.PreferredUsername when principal.HasScope(AuthConstants.Scopes.Profile) =>
                 [Destinations.AccessToken, Destinations.IdentityToken],
 
-            Claims.Email or Claims.EmailVerified when principal.HasScope(AuthConstants.Scopes.ProfileMail) =>
+            Claims.Email or Claims.EmailVerified when principal.HasScope(AuthConstants.Scopes.Email) =>
                 [Destinations.AccessToken, Destinations.IdentityToken],
 
-            Claims.Role when principal.HasScope(AuthConstants.Scopes.ProfileRole) =>
+            Claims.Role when principal.HasScope(AuthConstants.Scopes.Roles) =>
                 [Destinations.AccessToken, Destinations.IdentityToken],
 
             _ => []

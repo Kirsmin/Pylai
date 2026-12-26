@@ -9,7 +9,7 @@ public class ClientCreateRequest
     public string? HomepageUrl { get; set; }
     public bool IsFajorCertified { get; set; }
     public string Type { get; set; } = "Confidential";
-    public List<string> Scopes { get; set; } = ["openid", "profile:basic", "profile:mail", "profile:role", "offline_access"];
+    public List<string> Scopes { get; set; } = ["openid", "profile", "email", "roles", "offline_access"];
     public List<string> RedirectUris { get; set; } = [];
     public List<string> PostLogoutRedirectUris { get; set; } = [];
     public List<string> GrantTypes { get; set; } = ["authorization_code", "refresh_token"];

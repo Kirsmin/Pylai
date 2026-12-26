@@ -182,7 +182,7 @@ if run_as_pylai ./Pylaios client show pylai-console --config "$RUNTIME_CONFIG" >
 else
     echo -n "$CLIENT_SECRET" | run_as_pylai ./Pylaios client create pylai-console \
         --name "pylai-console" --secret-stdin --type Confidential \
-        --scopes openid,profile:basic,profile:mail,profile:role,offline_access \
+        --scopes openid,profile,email,roles,offline_access \
         --grant-types authorization_code,client_credentials,refresh_token \
         --redirect-uris "http://localhost:5001/signin-oidc,http://localhost:5001/callback,https://oauth.pstmn.io/v1/callback,https://oauthdebugger.com/debug" \
         --post-logout-uris "http://localhost:5001/signout-callback-oidc" \

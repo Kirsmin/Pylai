@@ -1,8 +1,8 @@
 export const scopeOptions = [
   { value: 'openid', label: 'openid' },
-  { value: 'profile:basic', label: 'profile:basic' },
-  { value: 'profile:mail', label: 'profile:mail' },
-  { value: 'profile:role', label: 'profile:role' },
+  { value: 'profile', label: 'profile' },
+  { value: 'email', label: 'email' },
+  { value: 'roles', label: 'roles' },
   { value: 'offline_access', label: 'offline_access' }
 ]
 

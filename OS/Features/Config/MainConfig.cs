@@ -155,17 +155,17 @@ public class SigningKeyEncryptionConfig
 public class ScopesConfig
 {
     public bool OpenId { get; set; } = true;
-    public bool ProfileBasic { get; set; } = true;
-    public bool ProfileMail { get; set; } = true;
-    public bool ProfileRole { get; set; } = true;
+    public bool Profile { get; set; } = true;
+    public bool Email { get; set; } = true;
+    public bool Roles { get; set; } = true;
     public bool OfflineAccess { get; set; } = true;
 
     public IEnumerable<string> Enabled()
     {
         if (OpenId) yield return AuthConstants.Scopes.OpenId;
-        if (ProfileBasic) yield return AuthConstants.Scopes.ProfileBasic;
-        if (ProfileMail) yield return AuthConstants.Scopes.ProfileMail;
-        if (ProfileRole) yield return AuthConstants.Scopes.ProfileRole;
+        if (Profile) yield return AuthConstants.Scopes.Profile;
+        if (Email) yield return AuthConstants.Scopes.Email;
+        if (Roles) yield return AuthConstants.Scopes.Roles;
         if (OfflineAccess) yield return AuthConstants.Scopes.OfflineAccess;
     }
 }

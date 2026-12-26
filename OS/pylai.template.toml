@@ -98,9 +98,9 @@ ClientCredentials = true
 
 [OpenIddict.Scopes]
 openId = true
-profileBasic = true
-profileMail = true
-profileRole = true
+profile = true
+email = true
+roles = true
 offlineAccess = true
 
 [OpenIddict.Certificates.Signing]

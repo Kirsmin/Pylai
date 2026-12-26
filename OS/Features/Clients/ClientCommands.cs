@@ -57,7 +57,7 @@ public sealed class ClientCommands
             HomepageUrl = homepage,
             IsFajorCertified = fajor,
             Type = type ?? "Confidential",
-            Scopes = Csv(scopes) ?? ["openid", "profile:basic", "profile:mail", "profile:role", "offline_access"],
+            Scopes = Csv(scopes) ?? ["openid", "profile", "email", "roles", "offline_access"],
             GrantTypes = Csv(grantTypes) ?? ["authorization_code", "refresh_token"],
             RedirectUris = Csv(redirectUris) ?? [],
             PostLogoutRedirectUris = Csv(postLogoutUris) ?? [],

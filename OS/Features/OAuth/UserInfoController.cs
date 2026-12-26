@@ -42,7 +42,7 @@ public class UserInfoController : Controller
             [Claims.Subject] = subject!
         };
 
-        if (result.Principal.HasScope(AuthConstants.Scopes.ProfileBasic))
+        if (result.Principal.HasScope(AuthConstants.Scopes.Profile))
         {
             var name = result.Principal.GetClaim(Claims.Name);
             if (name is not null) claims[Claims.Name] = name;
@@ -51,7 +51,7 @@ public class UserInfoController : Controller
             if (preferredUsername is not null) claims[Claims.PreferredUsername] = preferredUsername;
         }
 
-        if (result.Principal.HasScope(AuthConstants.Scopes.ProfileMail))
+        if (result.Principal.HasScope(AuthConstants.Scopes.Email))
         {
             var email = result.Principal.GetClaim(Claims.Email);
             if (email is not null) claims[Claims.Email] = email;
@@ -61,7 +61,7 @@ public class UserInfoController : Controller
                 claims[Claims.EmailVerified] = verified;
         }
 
-        if (result.Principal.HasScope(AuthConstants.Scopes.ProfileRole))
+        if (result.Principal.HasScope(AuthConstants.Scopes.Roles))
         {
             var roles = result.Principal.FindAll(Claims.Role).Select(c => c.Value).ToList();
             if (roles.Count > 0) claims[Claims.Role] = roles;

@@ -1039,6 +1039,65 @@ impl TomlText {
     }
 }
 
+/// 存量 pylai.toml 的 [OpenIddict.Scopes] 旧键名迁移为 scope 标准名（profileBasic→profile 等）。
+/// 只改键名不动值，逐行定点替换以保留注释；无旧键时返回 None（零改动）。新键已存在时丢弃旧键行。
+fn migrate_legacy_scope_keys(text: &str) -> Option<String> {
+    const RENAMED: [(&str, &str); 3] = [
+        ("profileBasic", "profile"),
+        ("profileMail", "email"),
+        ("profileRole", "roles"),
+    ];
+
+    fn key_of(line: &str) -> Option<&str> {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with('#') || trimmed.starts_with('[') {
+            return None;
+        }
+        let eq = trimmed.find('=')?;
+        Some(trimmed[..eq].trim().trim_matches('"').trim_matches('\''))
+    }
+
+    let (start, end) = toml_section_span(text, "[OpenIddict.Scopes]")?;
+    let block = &text[start..end];
+    let keys: Vec<&str> = block.lines().filter_map(key_of).collect();
+    if !keys.iter().any(|k| RENAMED.iter().any(|(old, _)| old == k)) {
+        return None;
+    }
+
+    let mut migrated = String::with_capacity(block.len());
+    for line in block.split_inclusive('\n') {
+        match key_of(line).and_then(|k| RENAMED.iter().find(|(old, _)| *old == k)) {
+            Some((_, new)) if keys.contains(new) => {}
+            Some((_, new)) => {
+                let trimmed = line.trim_start();
+                let indent = &line[..line.len() - trimmed.len()];
+                let eq = trimmed.find('=').unwrap_or(trimmed.len());
+                let rest = &trimmed[trimmed[..eq].trim_end().len()..];
+                migrated.push_str(indent);
+                migrated.push_str(new);
+                migrated.push_str(rest);
+            }
+            None => migrated.push_str(line),
+        }
+    }
+    Some(format!("{}{}{}", &text[..start], migrated, &text[end..]))
+}
+
+/// 读取配置文件并顺带把旧 scope 键名迁移落盘（原子写 + 0600）；无旧键时不写文件。
+pub(crate) fn read_migrated_text(path: &Path) -> Option<String> {
+    let text = fs::read_to_string(path).ok()?;
+    let migrated = migrate_legacy_scope_keys(&text);
+    if let Some(migrated) = migrated.as_ref() {
+        if let Err(e) = atomic_write(path, migrated, 0o600) {
+            out(format!(
+                "[警告] scope 标准名迁移写入 {} 失败：{e}",
+                path.display()
+            ));
+        }
+    }
+    Some(migrated.unwrap_or(text))
+}
+
 // ============================================================================
 // 交互输入
 // ============================================================================
@@ -2805,9 +2864,7 @@ impl PylaiConfig {
             text: String::new(),
             parsed: None,
         };
-        if cfg.file_path().is_file()
-            && let Ok(text) = fs::read_to_string(cfg.file_path())
-        {
+        if let Some(text) = read_migrated_text(&cfg.file_path()) {
             cfg.text = text;
             cfg.try_parse();
         }
@@ -2843,6 +2900,7 @@ impl PylaiConfig {
             return Err(ManageError(format!("配置文件不存在: {}", source.display())));
         }
         let text = fs::read_to_string(source)?;
+        let text = migrate_legacy_scope_keys(&text).unwrap_or(text);
         if let Err(e) = text.parse::<toml::Value>() {
             return Err(ManageError(format!("提供的配置不是合法 TOML: {e}")));
         }
@@ -3381,9 +3439,7 @@ impl PylaiConfig {
     }
 
     pub fn reload(&mut self) {
-        if self.file_path().is_file()
-            && let Ok(text) = fs::read_to_string(self.file_path())
-        {
+        if let Some(text) = read_migrated_text(&self.file_path()) {
             self.text = text;
             self.try_parse();
         }
@@ -3861,6 +3917,26 @@ mod tests {
         // 追加新键
         let out2 = replace_toml_block_value(text, "[Server]", "New", "true").unwrap();
         assert!(out2.contains("New = true\n"));
+    }
+
+    #[test]
+    fn scope_key_migration() {
+        let text = "[OpenIddict.Scopes]\nopenId = true\n# 基础资料\nprofileBasic = false\nprofileMail = true\nofflineAccess = true\n\n[Server]\nPort = 5000\n";
+        let out = migrate_legacy_scope_keys(text).unwrap();
+        assert_eq!(
+            out,
+            "[OpenIddict.Scopes]\nopenId = true\n# 基础资料\nprofile = false\nemail = true\nofflineAccess = true\n\n[Server]\nPort = 5000\n"
+        );
+        // 幂等：无旧键时零改动
+        assert!(migrate_legacy_scope_keys(&out).is_none());
+        // 新键已存在时丢弃旧键行
+        let dup = "[OpenIddict.Scopes]\nprofile = true\nprofileBasic = false\n";
+        assert_eq!(
+            migrate_legacy_scope_keys(dup).unwrap(),
+            "[OpenIddict.Scopes]\nprofile = true\n"
+        );
+        // 无该段落时零改动
+        assert!(migrate_legacy_scope_keys("[Server]\nPort = 5000\n").is_none());
     }
 
     #[test]

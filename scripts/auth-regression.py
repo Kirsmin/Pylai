@@ -497,7 +497,7 @@ class Suite:
             "response_type": "code",
             "client_id": "pylai-console",
             "redirect_uri": "https://oauthdebugger.com/debug",
-            "scope": "openid profile:basic offline_access",
+            "scope": "openid profile offline_access",
             "state": state,
             "nonce": pysecrets.token_hex(8),
         }
@@ -645,7 +645,7 @@ class Suite:
         st, headers, _, _ = c.raw("GET", "/connect/authorize?" + urllib.parse.urlencode({
             "response_type": "code", "client_id": "pylai-console",
             "redirect_uri": "https://oauthdebugger.com/debug",
-            "scope": "openid profile:basic", "state": "users-api",
+            "scope": "openid profile", "state": "users-api",
             "nonce": pysecrets.token_hex(8),
             "code_challenge": challenge, "code_challenge_method": "S256"}))
         loc = headers.get("Location", "")

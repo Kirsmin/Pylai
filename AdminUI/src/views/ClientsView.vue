@@ -110,7 +110,7 @@ const templates: ClientTemplate[] = [
     description: '带后端，可安全保存密钥',
     type: 'Confidential',
     grantTypes: ['authorization_code', 'refresh_token'],
-    scopes: ['openid', 'profile:basic', 'profile:mail', 'profile:role', 'offline_access'],
+    scopes: ['openid', 'profile', 'email', 'roles', 'offline_access'],
     note: '授权码 + 刷新令牌'
   },
   {
@@ -118,7 +118,7 @@ const templates: ClientTemplate[] = [
     description: '浏览器前端，使用 PKCE',
     type: 'Public',
     grantTypes: ['authorization_code', 'refresh_token'],
-    scopes: ['openid', 'profile:basic', 'profile:mail', 'profile:role', 'offline_access'],
+    scopes: ['openid', 'profile', 'email', 'roles', 'offline_access'],
     note: '公开 · PKCE'
   },
   {
@@ -126,7 +126,7 @@ const templates: ClientTemplate[] = [
     description: '桌面 / 移动端，使用 PKCE',
     type: 'Public',
     grantTypes: ['authorization_code', 'refresh_token'],
-    scopes: ['openid', 'profile:basic', 'profile:role'],
+    scopes: ['openid', 'profile', 'roles'],
     note: '公开 · PKCE'
   },
   {
@@ -134,7 +134,7 @@ const templates: ClientTemplate[] = [
     description: '后端服务间调用',
     type: 'Confidential',
     grantTypes: ['client_credentials'],
-    scopes: ['profile:role'],
+    scopes: ['roles'],
     note: '客户端凭据'
   }
 ]
@@ -163,7 +163,7 @@ function defaultCreateForm(): CreateForm {
     description: '',
     homepageUrl: '',
     type: 'Confidential',
-    scopes: ['openid', 'profile:basic', 'profile:mail', 'profile:role', 'offline_access'],
+    scopes: ['openid', 'profile', 'email', 'roles', 'offline_access'],
     grantTypes: ['authorization_code', 'refresh_token'],
     permissions: [],
     redirectUris: [],

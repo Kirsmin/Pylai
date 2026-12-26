@@ -620,7 +620,7 @@ dependencies = [
 
 [[package]]
 name = "managepylai"
-version = "0.1.57"
+version = "0.1.58"
 dependencies = [
  "aes-gcm",
  "crossterm",

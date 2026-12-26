@@ -47,7 +47,7 @@ public class UsersController : ControllerBase
                 Email = u.Email,
                 Status = u.Status.ToString(),
                 Group = u.Group,
-                // 与 /connect/userinfo 的 profile:role 命名对齐（角色为数组，此处单元素）
+                // 与 /connect/userinfo 的 roles 命名对齐（角色为数组，此处单元素）
                 Role = new List<string> { u.Group },
                 PreferredUsername = u.Name,
                 Name = u.DisplayName ?? u.Name

@@ -53,7 +53,7 @@ public sealed class DbCommands
     }
 
 
-    [Command("bootstrap", Description = "系统必需数据引导（权限组/Scopes，幂等）")]
+    [Command("bootstrap", Description = "系统必需数据引导（Scopes，幂等）")]
     public async Task<int> BootstrapAsync()
     {
         try

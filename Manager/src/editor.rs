@@ -271,9 +271,9 @@ fn editor_rules() -> &'static Vec<(&'static str, Rule)> {
             ("OpenIddict.Grants.RefreshToken", Rule::b("启用刷新令牌")),
             ("OpenIddict.Grants.ClientCredentials", Rule::b("启用客户端凭证")),
             ("OpenIddict.Scopes.openId", Rule::b("启用 openid scope")),
-            ("OpenIddict.Scopes.profileBasic", Rule::b("启用 profile:basic scope")),
-            ("OpenIddict.Scopes.profileMail", Rule::b("启用 profile:mail scope")),
-            ("OpenIddict.Scopes.profileRole", Rule::b("启用 profile:role scope")),
+            ("OpenIddict.Scopes.profile", Rule::b("启用 profile scope")),
+            ("OpenIddict.Scopes.email", Rule::b("启用 email scope")),
+            ("OpenIddict.Scopes.roles", Rule::b("启用 roles scope")),
             ("OpenIddict.Scopes.offlineAccess", Rule::b("启用 offline_access scope")),
             ("OpenIddict.Certificates.Signing.Path", Rule::s("签名证书 PFX 路径（数据库托管签名时可为空）", false)),
             ("OpenIddict.Certificates.Signing.Password", Rule::s("签名证书 PFX 密码", false)),
@@ -723,7 +723,8 @@ fn config_payload() -> MResult<Value> {
     if !path.is_file() {
         return Err(ManageError("配置文件不存在".to_string()));
     }
-    let text = fs::read_to_string(&path)?;
+    let text = read_migrated_text(&path)
+        .ok_or_else(|| ManageError(format!("配置文件读取失败: {}", path.display())))?;
     let parsed_toml: toml::Value = text
         .parse()
         .map_err(|e| ManageError(format!("配置解析失败: {e}")))?;
@@ -797,7 +798,8 @@ fn build_changes_text(changes: &Value) -> MResult<String> {
         return Err(ManageError("单次变更过多".to_string()));
     }
 
-    let mut text = fs::read_to_string(config_file())?;
+    let mut text = read_migrated_text(&config_file())
+        .ok_or_else(|| ManageError("配置文件不存在".to_string()))?;
     static SEC_RE: std::sync::LazyLock<Regex> =
         std::sync::LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*$").unwrap());
     static KEY_RE: std::sync::LazyLock<Regex> =
