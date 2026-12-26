@@ -1087,13 +1087,13 @@ fn migrate_legacy_scope_keys(text: &str) -> Option<String> {
 pub(crate) fn read_migrated_text(path: &Path) -> Option<String> {
     let text = fs::read_to_string(path).ok()?;
     let migrated = migrate_legacy_scope_keys(&text);
-    if let Some(migrated) = migrated.as_ref() {
-        if let Err(e) = atomic_write(path, migrated, 0o600) {
-            out(format!(
-                "[警告] scope 标准名迁移写入 {} 失败：{e}",
-                path.display()
-            ));
-        }
+    if let Some(migrated) = migrated.as_ref()
+        && let Err(e) = atomic_write(path, migrated, 0o600)
+    {
+        out(format!(
+            "[警告] scope 标准名迁移写入 {} 失败：{e}",
+            path.display()
+        ));
     }
     Some(migrated.unwrap_or(text))
 }
